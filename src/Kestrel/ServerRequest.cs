@@ -194,14 +194,14 @@ namespace Kestrel
             }
         }
 
-        bool IHttpResponseFeature.HasStarted
+        bool IHttpResponseFeature.HeadersSent
         {
-            get { return _frame.HasResponseStarted; }
+            get { return _frame.HeadersSent; }
         }
 
-        void IHttpResponseFeature.OnResponseStarting(Action<object> callback, object state)
+        void IHttpResponseFeature.OnSendingHeaders(Action<object> callback, object state)
         {
-            _frame.OnResponseStarting(callback, state);
+            _frame.OnSendingHeaders(callback, state);
         }
 
         void IHttpResponseFeature.OnResponseCompleted(Action<object> callback, object state)

@@ -91,33 +91,19 @@ namespace Microsoft.AspNet.Server.Kestrel
         public IDisposable CreateServer(string scheme, string host, int port, Func<Frame, Task> application)
         {
             var listeners = new List<Listener>();
-
-            try
+            foreach (var thread in Threads)
             {
-                foreach (var thread in Threads)
-                {
-                    var listener = new Listener(Memory);
-
-                    listeners.Add(listener);
-                    listener.StartAsync(scheme, host, port, thread, application).Wait();
-                }
-                return new Disposable(() =>
-                {
-                    foreach (var listener in listeners)
-                    {
-                        listener.Dispose();
-                    }
-                });
+                var listener = new Listener(Memory);
+                listener.StartAsync(scheme, host, port, thread, application).Wait();
+                listeners.Add(listener);
             }
-            catch
+            return new Disposable(() =>
             {
                 foreach (var listener in listeners)
                 {
                     listener.Dispose();
                 }
-
-                throw;
-            }
+            });
         }
     }
 }

@@ -54,7 +54,7 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
 
         Mode _mode;
         private bool _resultStarted;
-        private bool _responseStarted;
+        private bool _headersSent;
         private bool _keepAlive;
 
         /*
@@ -63,9 +63,9 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
         CancellationTokenSource _cts = new CancellationTokenSource();
         */
 
-        List<KeyValuePair<Action<object>, object>> _onResponseStarting;
+        List<KeyValuePair<Action<object>, object>> _onSendingHeaders;
         List<KeyValuePair<Action<object>, object>> _onResponseCompleted;
-        object _onResponseStartingSync = new Object();
+        object _onSendingHeadersSync = new Object();
         object _onResponseCompletedSync = new Object();
 
         public Frame(ConnectionContext context) : base(context)
@@ -92,9 +92,9 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
 
         public Stream DuplexStream { get; set; }
 
-        public bool HasResponseStarted
+        public bool HeadersSent
         {
-            get { return _responseStarted; }
+            get { return _headersSent; }
         }
 
 
@@ -190,15 +190,15 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
             Task.Run(ExecuteAsync);
         }
 
-        public void OnResponseStarting(Action<object> callback, object state)
+        public void OnSendingHeaders(Action<object> callback, object state)
         {
-            lock (_onResponseStartingSync)
+            lock (_onSendingHeadersSync)
             {
-                if (_onResponseStarting == null)
+                if (_onSendingHeaders == null)
                 {
-                    _onResponseStarting = new List<KeyValuePair<Action<object>, object>>();
+                    _onSendingHeaders = new List<KeyValuePair<Action<object>, object>>();
                 }
-                _onResponseStarting.Add(new KeyValuePair<Action<object>, object>(callback, state));
+                _onSendingHeaders.Add(new KeyValuePair<Action<object>, object>(callback, state));
             }
         }
 
@@ -214,17 +214,17 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
             }
         }
 
-        private void FireOnResponseStarting()
+        private void FireOnSendingHeaders()
         {
-            List<KeyValuePair<Action<object>, object>> onResponseStarting = null;
-            lock (_onResponseStartingSync)
+            List<KeyValuePair<Action<object>, object>> onSendingHeaders = null;
+            lock (_onSendingHeadersSync)
             {
-                onResponseStarting = _onResponseStarting;
-                _onResponseStarting = null;
+                onSendingHeaders = _onSendingHeaders;
+                _onSendingHeaders = null;
             }
-            if (onResponseStarting != null)
+            if (onSendingHeaders != null)
             {
-                foreach (var entry in onResponseStarting)
+                foreach (var entry in onSendingHeaders)
                 {
                     entry.Key.Invoke(entry.Value);
                 }
@@ -318,9 +318,9 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
             if (_resultStarted) return;
             _resultStarted = true;
 
-            FireOnResponseStarting();
+            FireOnSendingHeaders();
 
-            _responseStarted = true;
+            _headersSent = true;
 
             var status = ReasonPhrases.ToStatus(StatusCode, ReasonPhrase);
 
