@@ -4,8 +4,8 @@
 using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
+using Microsoft.AspNet.FeatureModel;
 using Microsoft.AspNet.Hosting.Server;
-using Microsoft.AspNet.Http.Features;
 using Microsoft.AspNet.Server.Kestrel;
 using Microsoft.Framework.Configuration;
 using Microsoft.Framework.Runtime;
@@ -18,10 +18,12 @@ namespace Kestrel
     public class ServerFactory : IServerFactory
     {
         private readonly ILibraryManager _libraryManager;
+        private readonly IApplicationShutdown _appShutdownService;
 
-        public ServerFactory(ILibraryManager libraryManager)
+        public ServerFactory(ILibraryManager libraryManager, IApplicationShutdown appShutdownService)
         {
             _libraryManager = libraryManager;
+            _appShutdownService = appShutdownService;
         }
 
         public IServerInformation Initialize(IConfiguration configuration)
@@ -35,7 +37,7 @@ namespace Kestrel
         {
             var disposables = new List<IDisposable>();
             var information = (ServerInformation)serverInformation;
-            var engine = new KestrelEngine(_libraryManager);
+            var engine = new KestrelEngine(_libraryManager, _appShutdownService);
             engine.Start(1);
             foreach (var address in information.Addresses)
             {
@@ -46,7 +48,7 @@ namespace Kestrel
                     async frame =>
                     {
                         var request = new ServerRequest(frame);
-                        await application.Invoke(request.Features).ConfigureAwait(false);
+                        await application.Invoke(request.Features);
                     }));
             }
             disposables.Add(engine);
