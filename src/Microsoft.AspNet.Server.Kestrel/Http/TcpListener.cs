@@ -21,7 +21,7 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
         /// </summary>
         protected override UvStreamHandle CreateListenSocket(string host, int port)
         {
-            var socket = new UvTcpHandle(Log);
+            var socket = new UvTcpHandle();
             socket.Init(Thread.Loop, Thread.QueueCloseHandle);
             socket.Bind(new IPEndPoint(IPAddress.Any, port));
             socket.Listen(Constants.ListenBacklog, ConnectionCallback, this);
@@ -35,7 +35,7 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
         /// <param name="status">Connection status</param>
         protected override void OnConnection(UvStreamHandle listenSocket, int status)
         {
-            var acceptSocket = new UvTcpHandle(Log);
+            var acceptSocket = new UvTcpHandle();
             acceptSocket.Init(Thread.Loop, Thread.QueueCloseHandle);
             listenSocket.Accept(acceptSocket);
 

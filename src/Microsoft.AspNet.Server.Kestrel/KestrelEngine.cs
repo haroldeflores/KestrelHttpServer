@@ -9,7 +9,6 @@ using Microsoft.AspNet.Server.Kestrel.Http;
 using Microsoft.AspNet.Server.Kestrel.Infrastructure;
 using Microsoft.AspNet.Server.Kestrel.Networking;
 using Microsoft.Dnx.Runtime;
-using Microsoft.Framework.Logging;
 
 namespace Microsoft.AspNet.Server.Kestrel
 {
@@ -17,8 +16,8 @@ namespace Microsoft.AspNet.Server.Kestrel
     {
         private readonly ServiceContext _serviceContext;
 
-        public KestrelEngine(ILibraryManager libraryManager, IApplicationShutdown appShutdownService, ILogger logger)
-            : this(appShutdownService, logger)
+        public KestrelEngine(ILibraryManager libraryManager, IApplicationShutdown appShutdownService)
+            : this(appShutdownService)
         {
             Libuv = new Libuv();
 
@@ -63,19 +62,18 @@ namespace Microsoft.AspNet.Server.Kestrel
         }
 
         // For testing
-        internal KestrelEngine(Libuv uv, IApplicationShutdown appShutdownService, ILogger logger)
-           : this(appShutdownService, logger)
+        internal KestrelEngine(Libuv uv, IApplicationShutdown appShutdownService)
+           : this(appShutdownService)
         {
             Libuv = uv;
         }
 
-        private KestrelEngine(IApplicationShutdown appShutdownService, ILogger logger)
+        private KestrelEngine(IApplicationShutdown appShutdownService)
         {
             _serviceContext = new ServiceContext
             {
                 AppShutdown = appShutdownService,
-                Memory = new MemoryPool(),
-                Log = new KestrelTrace(logger)
+                Memory = new MemoryPool()
             };
 
             Threads = new List<KestrelThread>();

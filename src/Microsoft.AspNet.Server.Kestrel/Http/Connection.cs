@@ -2,16 +2,14 @@
 // Licensed under the Apache License, Version 2.0. See License.txt in the project root for license information.
 
 using System;
+using System.Diagnostics;
+using Microsoft.AspNet.Server.Kestrel.Infrastructure;
 using Microsoft.AspNet.Server.Kestrel.Networking;
-using Microsoft.Framework.Logging;
 
 namespace Microsoft.AspNet.Server.Kestrel.Http
 {
     public class Connection : ConnectionContext, IConnectionControl
     {
-        private const int EOF = -4095;
-        private const int ECONNRESET = -4077;
-
         private static readonly Action<UvStreamHandle, int, Exception, object> _readCallback = ReadCallback;
         private static readonly Func<UvStreamHandle, int, object, Libuv.uv_buf_t> _allocCallback = AllocCallback;
 
@@ -30,10 +28,10 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
 
         public void Start()
         {
-            Log.ConnectionStart(_connectionId);
+            KestrelTrace.Log.ConnectionStart(_connectionId);
 
             SocketInput = new SocketInput(Memory);
-            SocketOutput = new SocketOutput(Thread, _socket, Log);
+            SocketOutput = new SocketOutput(Thread, _socket);
             _frame = new Frame(this);
             _socket.ReadStart(_allocCallback, _readCallback, this);
         }
@@ -60,22 +58,22 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
             SocketInput.Unpin(status);
 
             var normalRead = error == null && status > 0;
-            var normalDone = status == 0 || status == ECONNRESET || status == EOF;
+            var normalDone = status == 0 || status == Constants.ECONNRESET || status == Constants.EOF;
             var errorDone = !(normalDone || normalRead);
 
             if (normalRead)
             {
-                Log.ConnectionRead(_connectionId, status);
+                KestrelTrace.Log.ConnectionRead(_connectionId, status);
             }
             else if (normalDone || errorDone)
             {
-                Log.ConnectionReadFin(_connectionId);
+                KestrelTrace.Log.ConnectionReadFin(_connectionId);
                 SocketInput.RemoteIntakeFin = true;
                 _socket.ReadStop();
 
                 if (errorDone && error != null)
                 {
-                    Log.LogError("Connection.OnRead", error);
+                    Trace.WriteLine("Connection.OnRead " + error.ToString());
                 }
             }
 
@@ -86,19 +84,19 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
             }
             catch (Exception ex)
             {
-                Log.LogError("Connection._frame.Consume ", ex);
+                Trace.WriteLine("Connection._frame.Consume " + ex.ToString());
             }
         }
 
         void IConnectionControl.Pause()
         {
-            Log.ConnectionPause(_connectionId);
+            KestrelTrace.Log.ConnectionPause(_connectionId);
             _socket.ReadStop();
         }
 
         void IConnectionControl.Resume()
         {
-            Log.ConnectionResume(_connectionId);
+            KestrelTrace.Log.ConnectionResume(_connectionId);
             _socket.ReadStart(_allocCallback, _readCallback, this);
         }
 
@@ -115,17 +113,17 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
                         }
                         _connectionState = ConnectionState.Shutdown;
 
-                        Log.ConnectionWriteFin(_connectionId, 0);
+                        KestrelTrace.Log.ConnectionWriteFin(_connectionId, 0);
                         Thread.Post(
                             state =>
                             {
-                                Log.ConnectionWriteFin(_connectionId, 1);
+                                KestrelTrace.Log.ConnectionWriteFin(_connectionId, 1);
                                 var self = (Connection)state;
-                                var shutdown = new UvShutdownReq(Log);
+                                var shutdown = new UvShutdownReq();
                                 shutdown.Init(self.Thread.Loop);
                                 shutdown.Shutdown(self._socket, (req, status, _) =>
                                 {
-                                    Log.ConnectionWriteFin(_connectionId, 1);
+                                    KestrelTrace.Log.ConnectionWriteFin(_connectionId, 1);
                                     req.Dispose();
                                 }, null);
                             },
@@ -137,7 +135,7 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
                             return;
                         }
 
-                        Log.ConnectionKeepAlive(_connectionId);
+                        KestrelTrace.Log.ConnectionKeepAlive(_connectionId);
                         _frame = new Frame(this);
                         Thread.Post(
                             state => ((Frame)state).Consume(),
@@ -150,11 +148,11 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
                         }
                         _connectionState = ConnectionState.Disconnected;
 
-                        Log.ConnectionDisconnect(_connectionId);
+                        KestrelTrace.Log.ConnectionDisconnect(_connectionId);
                         Thread.Post(
                             state =>
                             {
-                                Log.ConnectionStop(_connectionId);
+                                KestrelTrace.Log.ConnectionStop(_connectionId);
                                 ((UvHandle)state).Dispose();
                             },
                             _socket);

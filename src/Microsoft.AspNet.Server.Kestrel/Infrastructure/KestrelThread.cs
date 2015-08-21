@@ -4,12 +4,11 @@
 using Microsoft.AspNet.Server.Kestrel.Networking;
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Runtime.ExceptionServices;
 using System.Threading;
 using System.Threading.Tasks;
-using Microsoft.AspNet.Server.Kestrel.Infrastructure;
 using Microsoft.Dnx.Runtime;
-using Microsoft.Framework.Logging;
 
 namespace Microsoft.AspNet.Server.Kestrel
 {
@@ -31,15 +30,13 @@ namespace Microsoft.AspNet.Server.Kestrel
         private object _workSync = new Object();
         private bool _stopImmediate = false;
         private ExceptionDispatchInfo _closeError;
-        private IKestrelTrace _log;
 
         public KestrelThread(KestrelEngine engine, ServiceContext serviceContext)
         {
             _engine = engine;
             _appShutdown = serviceContext.AppShutdown;
-            _log = serviceContext.Log;
-            _loop = new UvLoopHandle(_log);
-            _post = new UvAsyncHandle(_log);
+            _loop = new UvLoopHandle();
+            _post = new UvAsyncHandle();
             _thread = new Thread(ThreadStart);
             QueueCloseHandle = PostCloseHandle;
         }
@@ -275,7 +272,7 @@ namespace Microsoft.AspNet.Server.Kestrel
                     }
                     else
                     {
-                        _log.LogError("KestrelThread.DoPostWork", ex);
+                        Trace.WriteLine("KestrelThread.DoPostWork " + ex.ToString());
                     }
                 }
             }
@@ -298,7 +295,7 @@ namespace Microsoft.AspNet.Server.Kestrel
                 }
                 catch (Exception ex)
                 {
-                    _log.LogError("KestrelThread.DoPostCloseHandle", ex);
+                    Trace.WriteLine("KestrelThread.DoPostCloseHandle " + ex.ToString());
                 }
             }
         }

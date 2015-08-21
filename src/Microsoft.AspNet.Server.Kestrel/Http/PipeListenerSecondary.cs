@@ -19,7 +19,7 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
         /// </summary>
         protected override UvStreamHandle CreateAcceptSocket()
         {
-            var acceptSocket = new UvPipeHandle(Log);
+            var acceptSocket = new UvPipeHandle();
             acceptSocket.Init(Thread.Loop, false);
             return acceptSocket;
         }

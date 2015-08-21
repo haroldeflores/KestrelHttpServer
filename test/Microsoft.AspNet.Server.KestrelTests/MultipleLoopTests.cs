@@ -4,7 +4,6 @@ using System.Net.Sockets;
 using System.Runtime.InteropServices;
 using System.Threading;
 using Microsoft.AspNet.Server.Kestrel;
-using Microsoft.AspNet.Server.Kestrel.Infrastructure;
 using Microsoft.AspNet.Server.Kestrel.Networking;
 using Microsoft.Dnx.Runtime;
 using Microsoft.Dnx.Runtime.Infrastructure;
@@ -14,11 +13,10 @@ namespace Microsoft.AspNet.Server.KestrelTests
 {
     public class MultipleLoopTests
     {
-        private readonly Libuv _uv;
-        private readonly IKestrelTrace _logger = new KestrelTrace(new TestLogger());
+        Libuv _uv;
         public MultipleLoopTests()
         {
-            var engine = new KestrelEngine(LibraryManager, new ShutdownNotImplemented(), new TestLogger());
+            var engine = new KestrelEngine(LibraryManager, new ShutdownNotImplemented());
             _uv = engine.Libuv;
         }
 
@@ -43,8 +41,8 @@ namespace Microsoft.AspNet.Server.KestrelTests
         [Fact]
         public void InitAndCloseServerPipe()
         {
-            var loop = new UvLoopHandle(_logger);
-            var pipe = new UvPipeHandle(_logger);
+            var loop = new UvLoopHandle();
+            var pipe = new UvPipeHandle();
 
             loop.Init(_uv);
             pipe.Init(loop, true);
@@ -61,15 +59,15 @@ namespace Microsoft.AspNet.Server.KestrelTests
         [Fact]
         public void ServerPipeListenForConnections()
         {
-            var loop = new UvLoopHandle(_logger);
-            var serverListenPipe = new UvPipeHandle(_logger);
+            var loop = new UvLoopHandle();
+            var serverListenPipe = new UvPipeHandle();
 
             loop.Init(_uv);
             serverListenPipe.Init(loop, false);
             serverListenPipe.Bind(@"\\.\pipe\ServerPipeListenForConnections");
             serverListenPipe.Listen(128, (_1, status, error, _2) =>
             {
-                var serverConnectionPipe = new UvPipeHandle(_logger);
+                var serverConnectionPipe = new UvPipeHandle();
                 serverConnectionPipe.Init(loop, true);
                 try
                 {
@@ -81,7 +79,7 @@ namespace Microsoft.AspNet.Server.KestrelTests
                     return;
                 }
 
-                var writeRequest = new UvWriteReq(new KestrelTrace(new TestLogger()));
+                var writeRequest = new UvWriteReq();
                 writeRequest.Init(loop);
                 writeRequest.Write(
                     serverConnectionPipe,
@@ -98,9 +96,9 @@ namespace Microsoft.AspNet.Server.KestrelTests
 
             var worker = new Thread(() =>
             {
-                var loop2 = new UvLoopHandle(_logger);
-                var clientConnectionPipe = new UvPipeHandle(_logger);
-                var connect = new UvConnectRequest(new KestrelTrace(new TestLogger()));
+                var loop2 = new UvLoopHandle();
+                var clientConnectionPipe = new UvPipeHandle();
+                var connect = new UvConnectRequest();
 
                 loop2.Init(_uv);
                 clientConnectionPipe.Init(loop2, true);
@@ -136,19 +134,19 @@ namespace Microsoft.AspNet.Server.KestrelTests
         {
             var pipeName = @"\\.\pipe\ServerPipeDispatchConnections" + Guid.NewGuid().ToString("n");
 
-            var loop = new UvLoopHandle(_logger);
+            var loop = new UvLoopHandle();
             loop.Init(_uv);
 
             var serverConnectionPipe = default(UvPipeHandle);
             var serverConnectionPipeAcceptedEvent = new ManualResetEvent(false);
             var serverConnectionTcpDisposedEvent = new ManualResetEvent(false);
 
-            var serverListenPipe = new UvPipeHandle(_logger);
+            var serverListenPipe = new UvPipeHandle();
             serverListenPipe.Init(loop, false);
             serverListenPipe.Bind(pipeName);
             serverListenPipe.Listen(128, (_1, status, error, _2) =>
             {
-                serverConnectionPipe = new UvPipeHandle(_logger);
+                serverConnectionPipe = new UvPipeHandle();
                 serverConnectionPipe.Init(loop, true);
                 try
                 {
@@ -163,18 +161,18 @@ namespace Microsoft.AspNet.Server.KestrelTests
                 }
             }, null);
 
-            var serverListenTcp = new UvTcpHandle(_logger);
+            var serverListenTcp = new UvTcpHandle();
             serverListenTcp.Init(loop);
             serverListenTcp.Bind(new IPEndPoint(0, 54321));
             serverListenTcp.Listen(128, (_1, status, error, _2) =>
             {
-                var serverConnectionTcp = new UvTcpHandle(_logger);
+                var serverConnectionTcp = new UvTcpHandle();
                 serverConnectionTcp.Init(loop);
                 serverListenTcp.Accept(serverConnectionTcp);
 
                 serverConnectionPipeAcceptedEvent.WaitOne();
 
-                var writeRequest = new UvWriteReq(new KestrelTrace(new TestLogger()));
+                var writeRequest = new UvWriteReq();
                 writeRequest.Init(loop);
                 writeRequest.Write2(
                     serverConnectionPipe,
@@ -194,9 +192,9 @@ namespace Microsoft.AspNet.Server.KestrelTests
 
             var worker = new Thread(() =>
             {
-                var loop2 = new UvLoopHandle(_logger);
-                var clientConnectionPipe = new UvPipeHandle(_logger);
-                var connect = new UvConnectRequest(new KestrelTrace(new TestLogger()));
+                var loop2 = new UvLoopHandle();
+                var clientConnectionPipe = new UvPipeHandle();
+                var connect = new UvConnectRequest();
 
                 loop2.Init(_uv);
                 clientConnectionPipe.Init(loop2, true);
@@ -218,7 +216,7 @@ namespace Microsoft.AspNet.Server.KestrelTests
                                 clientConnectionPipe.Dispose();
                                 return;
                             }
-                            var clientConnectionTcp = new UvTcpHandle(_logger);
+                            var clientConnectionTcp = new UvTcpHandle();
                             clientConnectionTcp.Init(loop2);
                             clientConnectionPipe.Accept(clientConnectionTcp);
                             var buf2 = loop2.Libuv.buf_init(Marshal.AllocHGlobal(64), 64);

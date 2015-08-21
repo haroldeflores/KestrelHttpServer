@@ -1,16 +1,14 @@
 ﻿using System;
+using System.Collections.Generic;
+using System.Linq;
 using System.Runtime.InteropServices;
-using Microsoft.AspNet.Server.Kestrel.Infrastructure;
+using System.Threading.Tasks;
 
 namespace Microsoft.AspNet.Server.Kestrel.Networking
 {
     public class UvRequest : UvMemory
     {
         private GCHandle _pin;
-
-        protected UvRequest(IKestrelTrace logger) : base (logger)
-        {
-        }
 
         protected override bool ReleaseHandle()
         {

@@ -3,11 +3,11 @@
 
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
-using Microsoft.Framework.Logging;
 using Microsoft.Framework.Primitives;
 
 // ReSharper disable AccessToModifiedClosure
@@ -276,7 +276,7 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
                     {
                         if (error != null)
                         {
-                            Log.LogError("WriteChunkPrefix", error);
+                            Trace.WriteLine("WriteChunkPrefix" + error.ToString());
                         }
                     },
                     null,
@@ -290,7 +290,7 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
                 {
                     if (error != null)
                     {
-                        Log.LogError("WriteChunkSuffix", error);
+                        Trace.WriteLine("WriteChunkSuffix" + error.ToString());
                     }
                 },
                 null,
@@ -304,7 +304,7 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
                 {
                     if (error != null)
                     {
-                        Log.LogError("WriteChunkedResponseSuffix", error);
+                        Trace.WriteLine("WriteChunkedResponseSuffix" + error.ToString());
                     }
                 },
                 null,
@@ -338,7 +338,7 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
                     {
                         if (error != null)
                         {
-                            Log.LogError("ProduceContinue ", error);
+                            Trace.WriteLine("ProduceContinue " + error.ToString());
                         }
                     },
                     null);
@@ -361,7 +361,7 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
                 {
                     if (error != null)
                     {
-                        Log.LogError("ProduceStart ", error);
+                        Trace.WriteLine("ProduceStart " + error.ToString());
                     }
                     ((IDisposable)state).Dispose();
                 },

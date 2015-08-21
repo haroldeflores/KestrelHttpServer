@@ -6,7 +6,6 @@ using System.Collections.Generic;
 using System.Threading;
 using Microsoft.AspNet.Server.Kestrel;
 using Microsoft.AspNet.Server.Kestrel.Http;
-using Microsoft.AspNet.Server.Kestrel.Infrastructure;
 using Microsoft.AspNet.Server.Kestrel.Networking;
 using Microsoft.AspNet.Server.KestrelTests.TestHelpers;
 using Xunit;
@@ -32,14 +31,13 @@ namespace Microsoft.AspNet.Server.KestrelTests
                 }
             };
 
-            using (var kestrelEngine = new KestrelEngine(mockLibuv, new ShutdownNotImplemented(), new TestLogger()))
+            using (var kestrelEngine = new KestrelEngine(mockLibuv, new ShutdownNotImplemented()))
             {
                 kestrelEngine.Start(count: 1);
 
                 var kestrelThread = kestrelEngine.Threads[0];
-                var socket = new MockSocket(kestrelThread.Loop.ThreadId, new KestrelTrace(new TestLogger()));
-                var trace = new KestrelTrace(new TestLogger());
-                var socketOutput = new SocketOutput(kestrelThread, socket, trace);
+                var socket = new MockSocket(kestrelThread.Loop.ThreadId);
+                var socketOutput = new SocketOutput(kestrelThread, socket);
 
                 // I doubt _maxBytesPreCompleted will ever be over a MB. If it is, we should change this test.
                 var bufferSize = 1048576;
@@ -77,14 +75,13 @@ namespace Microsoft.AspNet.Server.KestrelTests
                 }
             };
 
-            using (var kestrelEngine = new KestrelEngine(mockLibuv, new ShutdownNotImplemented(), new TestLogger()))
+            using (var kestrelEngine = new KestrelEngine(mockLibuv, new ShutdownNotImplemented()))
             {
                 kestrelEngine.Start(count: 1);
 
                 var kestrelThread = kestrelEngine.Threads[0];
-                var socket = new MockSocket(kestrelThread.Loop.ThreadId, new KestrelTrace(new TestLogger()));
-                var trace = new KestrelTrace(new TestLogger());
-                var socketOutput = new SocketOutput(kestrelThread, socket, trace);
+                var socket = new MockSocket(kestrelThread.Loop.ThreadId);
+                var socketOutput = new SocketOutput(kestrelThread, socket);
 
                 var bufferSize = maxBytesPreCompleted;
                 var buffer = new ArraySegment<byte>(new byte[bufferSize], 0, bufferSize);
@@ -118,7 +115,7 @@ namespace Microsoft.AspNet.Server.KestrelTests
 
         private class MockSocket : UvStreamHandle
         {
-            public MockSocket(int threadId, IKestrelTrace logger) : base(logger)
+            public MockSocket(int threadId)
             {
                 // Set the handle to something other than IntPtr.Zero
                 // so handle.Validate doesn't fail in Libuv.write
