@@ -3,11 +3,16 @@
 
 using System;
 using System.Net;
+using Microsoft.AspNet.Server.Kestrel.Infrastructure;
 
 namespace Microsoft.AspNet.Server.Kestrel.Networking
 {
     public class UvPipeHandle : UvStreamHandle
     {
+        public UvPipeHandle(IKestrelTrace logger) : base(logger)
+        {
+        }
+
         public void Init(UvLoopHandle loop, bool ipc)
         {
             CreateMemory(
@@ -31,11 +36,6 @@ namespace Microsoft.AspNet.Server.Kestrel.Networking
         public void Bind(string name)
         {
             _uv.pipe_bind(this, name);
-        }
-
-        public int PendingCount()
-        {
-            return _uv.pipe_pending_count(this);
         }
     }
 }
