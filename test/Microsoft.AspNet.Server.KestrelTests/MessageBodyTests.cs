@@ -1,4 +1,4 @@
-﻿// Copyright (c) .NET Foundation. All rights reserved.
+// Copyright (c) .NET Foundation. All rights reserved.
 // Licensed under the Apache License, Version 2.0. See License.txt in the project root for license information.
 
 using System;
@@ -6,7 +6,7 @@ using System.Collections.Generic;
 using System.Text;
 using System.Threading.Tasks;
 using Microsoft.AspNet.Server.Kestrel.Http;
-using Microsoft.Framework.Primitives;
+using Microsoft.Extensions.Primitives;
 using Xunit;
 
 namespace Microsoft.AspNet.Server.KestrelTests
@@ -57,7 +57,7 @@ namespace Microsoft.AspNet.Server.KestrelTests
             var encoding = Encoding.ASCII;
             var bytes = encoding.GetBytes(expected);
             Assert.Equal(bytes.Length, actual.Count);
-            for (var index = 0; index != bytes.Length; ++index)
+            for (var index = 0; index < bytes.Length; index++)
             {
                 Assert.Equal(bytes[index], actual.Array[actual.Offset + index]);
             }
