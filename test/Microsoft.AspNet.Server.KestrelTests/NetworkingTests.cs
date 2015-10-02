@@ -81,8 +81,7 @@ namespace Microsoft.AspNet.Server.KestrelTests
             loop.Init(_uv);
             var tcp = new UvTcpHandle(_logger);
             tcp.Init(loop);
-            var address = ServerAddress.FromUrl("http://localhost:0/");
-            tcp.Bind(address);
+            tcp.Bind("localhost", 0);
             tcp.Dispose();
             loop.Run();
             loop.Dispose();
@@ -96,8 +95,7 @@ namespace Microsoft.AspNet.Server.KestrelTests
             loop.Init(_uv);
             var tcp = new UvTcpHandle(_logger);
             tcp.Init(loop);
-            var address = ServerAddress.FromUrl("http://localhost:54321/");
-            tcp.Bind(address);
+            tcp.Bind("localhost", 54321);
             tcp.Listen(10, (stream, status, error, state) =>
             {
                 var tcp2 = new UvTcpHandle(_logger);
@@ -134,8 +132,7 @@ namespace Microsoft.AspNet.Server.KestrelTests
             loop.Init(_uv);
             var tcp = new UvTcpHandle(_logger);
             tcp.Init(loop);
-            var address = ServerAddress.FromUrl("http://localhost:54321/");
-            tcp.Bind(address);
+            tcp.Bind("localhost", 54321);
             tcp.Listen(10, (_, status, error, state) =>
             {
                 Console.WriteLine("Connected");
@@ -191,8 +188,7 @@ namespace Microsoft.AspNet.Server.KestrelTests
             loop.Init(_uv);
             var tcp = new UvTcpHandle(_logger);
             tcp.Init(loop);
-            var address = ServerAddress.FromUrl("http://localhost:54321/");
-            tcp.Bind(address);
+            tcp.Bind("localhost", 54321);
             tcp.Listen(10, (_, status, error, state) =>
             {
                 Console.WriteLine("Connected");
@@ -211,7 +207,7 @@ namespace Microsoft.AspNet.Server.KestrelTests
                         }
                         else
                         {
-                            for (var x = 0; x != 2; ++x)
+                            for (var x = 0; x < 2; x++)
                             {
                                 var req = new UvWriteReq(new KestrelTrace(new TestKestrelTrace()));
                                 req.Init(loop);
@@ -250,7 +246,7 @@ namespace Microsoft.AspNet.Server.KestrelTests
                     TaskCreationOptions.None);
                 socket.Shutdown(SocketShutdown.Send);
                 var buffer = new ArraySegment<byte>(new byte[2048]);
-                for (; ;)
+                while (true)
                 {
                     var count = await Task.Factory.FromAsync(
                         socket.BeginReceive,

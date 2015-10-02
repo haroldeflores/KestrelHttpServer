@@ -5,7 +5,7 @@ using System;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using Microsoft.AspNet.Server.Kestrel.Infrastructure;
-using Microsoft.Extensions.Logging;
+using Microsoft.Framework.Logging;
 
 namespace Microsoft.AspNet.Server.Kestrel.Networking
 {
@@ -61,7 +61,7 @@ namespace Microsoft.AspNet.Server.Kestrel.Networking
                     pBuffers = (Libuv.uv_buf_t*)gcHandle.AddrOfPinnedObject();
                 }
 
-                for (var index = 0; index != nBuffers; ++index)
+                for (var index = 0; index < nBuffers; index++)
                 {
                     // create and pin each segment being written
                     var buf = bufs.Array[bufs.Offset + index];
@@ -109,7 +109,7 @@ namespace Microsoft.AspNet.Server.Kestrel.Networking
                     pBuffers = (Libuv.uv_buf_t*)gcHandle.AddrOfPinnedObject();
                 }
 
-                for (var index = 0; index != nBuffers; ++index)
+                for (var index = 0; index < nBuffers; index++)
                 {
                     // create and pin each segment being written
                     var buf = bufs.Array[bufs.Offset + index];

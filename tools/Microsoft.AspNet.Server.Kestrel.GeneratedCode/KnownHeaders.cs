@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using Microsoft.Dnx.Compilation.CSharp;
@@ -59,7 +59,7 @@ namespace Microsoft.AspNet.Server.Kestrel.GeneratedCode
             {
                 ulong mask = 0;
                 ulong comp = 0;
-                for (var scan = 0; scan != count; ++scan)
+                for (var scan = 0; scan < count; scan++)
                 {
                     var ch = (byte)name[offset + count - scan - 1];
                     var isAlpha = (ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z');
@@ -167,7 +167,7 @@ namespace Microsoft.AspNet.Server.Kestrel.GeneratedCode
             return $@"
 using System;
 using System.Collections.Generic;
-using Microsoft.Extensions.Primitives;
+using Microsoft.Framework.Primitives;
 
 namespace Microsoft.AspNet.Server.Kestrel.Http 
 {{
@@ -192,25 +192,17 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
             }}
         }}
         ")}
-        private static int BitCount(long value)
-        {{
-            // see https://github.com/dotnet/corefx/blob/master/src/System.Reflection.Metadata/src/System/Reflection/Internal/Utilities/BitArithmetic.cs
-
-            const ulong Mask01010101 = 0x5555555555555555UL;
-            const ulong Mask00110011 = 0x3333333333333333UL;
-            const ulong Mask00001111 = 0x0F0F0F0F0F0F0F0FUL;
-            const ulong Mask00000001 = 0x0101010101010101UL;
-
-            var v = (ulong)value;
-
-            v = v - ((v >> 1) & Mask01010101);
-            v = (v & Mask00110011) + ((v >> 2) & Mask00110011);
-            return (int)(unchecked(((v + (v >> 4)) & Mask00001111) * Mask00000001) >> 56);
-        }}
 
         protected override int GetCountFast()
         {{
-            return BitCount(_bits) + (MaybeUnknown?.Count ?? 0);
+            var count = MaybeUnknown?.Count ?? 0;
+            {Each(loop.Headers, header => $@"
+                if ({header.TestBit()}) 
+                {{
+                    ++count;
+                }}
+            ")}
+            return count;
         }}
 
         protected override StringValues GetValueFast(string key)

@@ -9,8 +9,8 @@ using Microsoft.AspNet.Http.Features;
 using Microsoft.AspNet.Server.Features;
 using Microsoft.AspNet.Server.Kestrel.Http;
 using Microsoft.Dnx.Runtime;
-using Microsoft.Extensions.Configuration;
-using Microsoft.Extensions.Logging;
+using Microsoft.Framework.Configuration;
+using Microsoft.Framework.Logging;
 
 namespace Microsoft.AspNet.Server.Kestrel
 {
@@ -59,8 +59,7 @@ namespace Microsoft.AspNet.Server.Kestrel
                 {
                     AppShutdown = _appShutdownService,
                     Log = new KestrelTrace(_logger),
-                    DateHeaderValueManager = dateHeaderValueManager,
-                    ConnectionFilter = information.ConnectionFilter
+                    DateHeaderValueManager = dateHeaderValueManager
                 });
 
                 disposables.Push(engine);
@@ -87,7 +86,9 @@ namespace Microsoft.AspNet.Server.Kestrel
                     {
                         atLeastOneListener = true;
                         disposables.Push(engine.CreateServer(
-                            parsedAddress,
+                            parsedAddress.Scheme,
+                            parsedAddress.Host,
+                            parsedAddress.Port,
                             async frame =>
                             {
                                 var request = new ServerRequest(frame);

@@ -1,6 +1,6 @@
-using System;
+﻿using System;
 using Microsoft.AspNet.Server.Kestrel;
-using Microsoft.Extensions.Logging;
+using Microsoft.Framework.Logging;
 
 namespace Microsoft.AspNet.Server.KestrelTests
 {

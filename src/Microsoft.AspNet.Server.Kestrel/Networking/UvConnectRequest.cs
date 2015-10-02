@@ -3,7 +3,7 @@
 
 using System;
 using Microsoft.AspNet.Server.Kestrel.Infrastructure;
-using Microsoft.Extensions.Logging;
+using Microsoft.Framework.Logging;
 
 namespace Microsoft.AspNet.Server.Kestrel.Networking
 {

@@ -4,7 +4,7 @@
 using Microsoft.AspNet.Server.Kestrel.Networking;
 using System;
 using System.Threading.Tasks;
-using Microsoft.Extensions.Logging;
+using Microsoft.Framework.Logging;
 
 namespace Microsoft.AspNet.Server.Kestrel.Http
 {
@@ -21,11 +21,12 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
         protected UvStreamHandle ListenSocket { get; private set; }
 
         public Task StartAsync(
-            ServerAddress address,
+            string scheme,
+            string host,
+            int port,
             KestrelThread thread,
             Func<Frame, Task> application)
         {
-            ServerAddress = address;
             Thread = thread;
             Application = application;
 
@@ -34,7 +35,7 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
             {
                 try
                 {
-                    ListenSocket = CreateListenSocket();
+                    ListenSocket = CreateListenSocket(host, port);
                     tcs.SetResult(0);
                 }
                 catch (Exception ex)
@@ -48,7 +49,7 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
         /// <summary>
         /// Creates the socket used to listen for incoming connections
         /// </summary>
-        protected abstract UvStreamHandle CreateListenSocket();
+        protected abstract UvStreamHandle CreateListenSocket(string host, int port);
 
         protected static void ConnectionCallback(UvStreamHandle stream, int status, Exception error, object state)
         {

@@ -8,7 +8,6 @@ using System.Net.Sockets;
 using System.Text;
 using System.Threading.Tasks;
 using Microsoft.AspNet.Server.Kestrel;
-using Microsoft.AspNet.Server.Kestrel.Filter;
 using Microsoft.AspNet.Server.Kestrel.Http;
 using Microsoft.Dnx.Runtime;
 using Microsoft.Dnx.Runtime.Infrastructure;
@@ -21,25 +20,6 @@ namespace Microsoft.AspNet.Server.KestrelTests
     /// </summary>
     public class EngineTests
     {
-        public static TheoryData<ServiceContext> ConnectionFilterData
-        {
-            get
-            {
-                return new TheoryData<ServiceContext>
-                {
-                    {
-                        new TestServiceContext()
-                    },
-                    {
-                        new TestServiceContext
-                        {
-                            ConnectionFilter = new NoOpConnectionFilter()
-                        }
-                    }
-                };
-            }
-        }
-
         private async Task App(Frame frame)
         {
             frame.ResponseHeaders.Clear();
@@ -95,35 +75,31 @@ namespace Microsoft.AspNet.Server.KestrelTests
             return Task.FromResult<object>(null);
         }
 
-        [Theory]
-        [MemberData(nameof(ConnectionFilterData))]
-        public void EngineCanStartAndStop(ServiceContext testContext)
+        [Fact]
+        public void EngineCanStartAndStop()
         {
-            var engine = new KestrelEngine(LibraryManager, testContext);
+            var engine = new KestrelEngine(LibraryManager, new TestServiceContext());
             engine.Start(1);
             engine.Dispose();
         }
 
-        [Theory]
-        [MemberData(nameof(ConnectionFilterData))]
-        public void ListenerCanCreateAndDispose(ServiceContext testContext)
+        [Fact]
+        public void ListenerCanCreateAndDispose()
         {
-            var engine = new KestrelEngine(LibraryManager, testContext);
+            var engine = new KestrelEngine(LibraryManager, new TestServiceContext());
             engine.Start(1);
-            var address = ServerAddress.FromUrl("http://localhost:54321/");
-            var started = engine.CreateServer(address, App);
+            var started = engine.CreateServer("http", "localhost", 54321, App);
             started.Dispose();
             engine.Dispose();
         }
 
-        [Theory]
-        [MemberData(nameof(ConnectionFilterData))]
-        public void ConnectionCanReadAndWrite(ServiceContext testContext)
+
+        [Fact]
+        public void ConnectionCanReadAndWrite()
         {
-            var engine = new KestrelEngine(LibraryManager, testContext);
+            var engine = new KestrelEngine(LibraryManager, new TestServiceContext());
             engine.Start(1);
-            var address = ServerAddress.FromUrl("http://localhost:54321/");
-            var started = engine.CreateServer(address, App);
+            var started = engine.CreateServer("http", "localhost", 54321, App);
 
             Console.WriteLine("Started");
             var socket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
@@ -131,7 +107,7 @@ namespace Microsoft.AspNet.Server.KestrelTests
             socket.Send(Encoding.ASCII.GetBytes("POST / HTTP/1.0\r\n\r\nHello World"));
             socket.Shutdown(SocketShutdown.Send);
             var buffer = new byte[8192];
-            for (;;)
+            while (true)
             {
                 var length = socket.Receive(buffer);
                 if (length == 0) { break; }
@@ -141,12 +117,10 @@ namespace Microsoft.AspNet.Server.KestrelTests
             engine.Dispose();
         }
 
-
-        [Theory]
-        [MemberData(nameof(ConnectionFilterData))]
-        public async Task Http10(ServiceContext testContext)
+        [Fact]
+        public async Task Http10()
         {
-            using (var server = new TestServer(App, testContext))
+            using (var server = new TestServer(App))
             {
                 using (var connection = new TestConnection())
                 {
@@ -162,12 +136,10 @@ namespace Microsoft.AspNet.Server.KestrelTests
             }
         }
 
-
-        [Theory]
-        [MemberData(nameof(ConnectionFilterData))]
-        public async Task Http11(ServiceContext testContext)
+        [Fact]
+        public async Task Http11()
         {
-            using (var server = new TestServer(AppChunked, testContext))
+            using (var server = new TestServer(AppChunked))
             {
                 using (var connection = new TestConnection())
                 {
@@ -191,11 +163,11 @@ namespace Microsoft.AspNet.Server.KestrelTests
             }
         }
 
-        [Theory]
-        [MemberData(nameof(ConnectionFilterData))]
-        public async Task Http10ContentLength(ServiceContext testContext)
+
+        [Fact]
+        public async Task Http10ContentLength()
         {
-            using (var server = new TestServer(App, testContext))
+            using (var server = new TestServer(App))
             {
                 using (var connection = new TestConnection())
                 {
@@ -212,11 +184,10 @@ namespace Microsoft.AspNet.Server.KestrelTests
             }
         }
 
-        [Theory]
-        [MemberData(nameof(ConnectionFilterData))]
-        public async Task Http10TransferEncoding(ServiceContext testContext)
+        [Fact]
+        public async Task Http10TransferEncoding()
         {
-            using (var server = new TestServer(App, testContext))
+            using (var server = new TestServer(App))
             {
                 using (var connection = new TestConnection())
                 {
@@ -233,11 +204,11 @@ namespace Microsoft.AspNet.Server.KestrelTests
             }
         }
 
-        [Theory]
-        [MemberData(nameof(ConnectionFilterData))]
-        public async Task Http10KeepAlive(ServiceContext testContext)
+
+        [Fact]
+        public async Task Http10KeepAlive()
         {
-            using (var server = new TestServer(AppChunked, testContext))
+            using (var server = new TestServer(AppChunked))
             {
                 using (var connection = new TestConnection())
                 {
@@ -262,11 +233,10 @@ namespace Microsoft.AspNet.Server.KestrelTests
             }
         }
 
-        [Theory]
-        [MemberData(nameof(ConnectionFilterData))]
-        public async Task Http10KeepAliveNotUsedIfResponseContentLengthNotSet(ServiceContext testContext)
+        [Fact]
+        public async Task Http10KeepAliveNotUsedIfResponseContentLengthNotSet()
         {
-            using (var server = new TestServer(App, testContext))
+            using (var server = new TestServer(App))
             {
                 using (var connection = new TestConnection())
                 {
@@ -292,9 +262,8 @@ namespace Microsoft.AspNet.Server.KestrelTests
             }
         }
 
-        [Theory]
-        [MemberData(nameof(ConnectionFilterData))]
-        public async Task Http10KeepAliveContentLength(ServiceContext testContext)
+        [Fact]
+        public async Task Http10KeepAliveContentLength()
         {
             using (var server = new TestServer(AppChunked))
             {
@@ -323,9 +292,8 @@ namespace Microsoft.AspNet.Server.KestrelTests
             }
         }
 
-        [Theory]
-        [MemberData(nameof(ConnectionFilterData))]
-        public async Task Http10KeepAliveTransferEncoding(ServiceContext testContext)
+        [Fact]
+        public async Task Http10KeepAliveTransferEncoding()
         {
             using (var server = new TestServer(AppChunked))
             {
@@ -355,11 +323,10 @@ namespace Microsoft.AspNet.Server.KestrelTests
             }
         }
 
-        [Theory]
-        [MemberData(nameof(ConnectionFilterData))]
-        public async Task Expect100ContinueForBody(ServiceContext testContext)
+        [Fact]
+        public async Task Expect100ContinueForBody()
         {
-            using (var server = new TestServer(AppChunked, testContext))
+            using (var server = new TestServer(AppChunked))
             {
                 using (var connection = new TestConnection())
                 {
@@ -381,11 +348,11 @@ namespace Microsoft.AspNet.Server.KestrelTests
             }
         }
 
-        [Theory]
-        [MemberData(nameof(ConnectionFilterData))]
-        public async Task DisconnectingClient(ServiceContext testContext)
+
+        [Fact]
+        public async Task DisconnectingClient()
         {
-            using (var server = new TestServer(App, testContext))
+            using (var server = new TestServer(App))
             {
                 var socket = new Socket(SocketType.Stream, ProtocolType.IP);
                 socket.Connect(IPAddress.Loopback, 54321);
@@ -406,11 +373,10 @@ namespace Microsoft.AspNet.Server.KestrelTests
             }
         }
 
-        [Theory]
-        [MemberData(nameof(ConnectionFilterData))]
-        public async Task ZeroContentLengthSetAutomaticallyAfterNoWrites(ServiceContext testContext)
+        [Fact]
+        public async Task ZeroContentLengthSetAutomaticallyAfterNoWrites()
         {
-            using (var server = new TestServer(EmptyApp, testContext))
+            using (var server = new TestServer(EmptyApp))
             {
                 using (var connection = new TestConnection())
                 {
@@ -434,11 +400,10 @@ namespace Microsoft.AspNet.Server.KestrelTests
             }
         }
 
-        [Theory]
-        [MemberData(nameof(ConnectionFilterData))]
-        public async Task ZeroContentLengthNotSetAutomaticallyForNonKeepAliveRequests(ServiceContext testContext)
+        [Fact]
+        public async Task ZeroContentLengthNotSetAutomaticallyForNonKeepAliveRequests()
         {
-            using (var server = new TestServer(EmptyApp, testContext))
+            using (var server = new TestServer(EmptyApp))
             {
                 using (var connection = new TestConnection())
                 {
@@ -468,11 +433,10 @@ namespace Microsoft.AspNet.Server.KestrelTests
             }
         }
 
-        [Theory]
-        [MemberData(nameof(ConnectionFilterData))]
-        public async Task ZeroContentLengthNotSetAutomaticallyForHeadRequests(ServiceContext testContext)
+        [Fact]
+        public async Task ZeroContentLengthNotSetAutomaticallyForHeadRequests()
         {
-            using (var server = new TestServer(EmptyApp, testContext))
+            using (var server = new TestServer(EmptyApp))
             {
                 using (var connection = new TestConnection())
                 {
@@ -488,9 +452,8 @@ namespace Microsoft.AspNet.Server.KestrelTests
             }
         }
 
-        [Theory]
-        [MemberData(nameof(ConnectionFilterData))]
-        public async Task ZeroContentLengthNotSetAutomaticallyForCertainStatusCodes(ServiceContext testContext)
+        [Fact]
+        public async Task ZeroContentLengthNotSetAutomaticallyForCertainStatusCodes()
         {
             using (var server = new TestServer(async frame =>
             {
@@ -501,7 +464,7 @@ namespace Microsoft.AspNet.Server.KestrelTests
                     var statusString = await reader.ReadLineAsync();
                     frame.StatusCode = int.Parse(statusString);
                 }
-            }, testContext))
+            }))
             {
                 using (var connection = new TestConnection())
                 {
@@ -539,9 +502,8 @@ namespace Microsoft.AspNet.Server.KestrelTests
             }
         }
 
-        [Theory]
-        [MemberData(nameof(ConnectionFilterData))]
-        public async Task ThrowingResultsIn500Response(ServiceContext testContext)
+        [Fact]
+        public async Task ThrowingResultsIn500Response()
         {
             bool onStartingCalled = false;
 
@@ -557,7 +519,7 @@ namespace Microsoft.AspNet.Server.KestrelTests
                 frame.ResponseHeaders.Clear();
                 frame.ResponseHeaders["Content-Length"] = new[] { "11" };
                 throw new Exception();
-            }, testContext))
+            }))
             {
                 using (var connection = new TestConnection())
                 {
@@ -591,9 +553,8 @@ namespace Microsoft.AspNet.Server.KestrelTests
             }
         }
 
-        [Theory]
-        [MemberData(nameof(ConnectionFilterData))]
-        public async Task ThrowingAfterWritingKillsConnection(ServiceContext testContext)
+        [Fact]
+        public async Task ThrowingAfterWritingKillsConnection()
         {
             bool onStartingCalled = false;
 
@@ -609,7 +570,7 @@ namespace Microsoft.AspNet.Server.KestrelTests
                 frame.ResponseHeaders["Content-Length"] = new[] { "11" };
                 await frame.ResponseBody.WriteAsync(Encoding.ASCII.GetBytes("Hello World"), 0, 11);
                 throw new Exception();
-            }, testContext))
+            }))
             {
                 using (var connection = new TestConnection())
                 {
@@ -628,9 +589,8 @@ namespace Microsoft.AspNet.Server.KestrelTests
             }
         }
 
-        [Theory]
-        [MemberData(nameof(ConnectionFilterData))]
-        public async Task ThrowingAfterPartialWriteKillsConnection(ServiceContext testContext)
+        [Fact]
+        public async Task ThrowingAfterPartialWriteKillsConnection()
         {
             bool onStartingCalled = false;
 
@@ -646,7 +606,7 @@ namespace Microsoft.AspNet.Server.KestrelTests
                 frame.ResponseHeaders["Content-Length"] = new[] { "11" };
                 await frame.ResponseBody.WriteAsync(Encoding.ASCII.GetBytes("Hello"), 0, 5);
                 throw new Exception();
-            }, testContext))
+            }))
             {
                 using (var connection = new TestConnection())
                 {
@@ -665,11 +625,10 @@ namespace Microsoft.AspNet.Server.KestrelTests
             }
         }
 
-        [Theory]
-        [MemberData(nameof(ConnectionFilterData))]
-        public async Task ConnectionClosesWhenFinReceived(ServiceContext testContext)
+        [Fact]
+        public async Task ConnectionClosesWhenFinReceived()
         {
-            using (var server = new TestServer(AppChunked, testContext))
+            using (var server = new TestServer(AppChunked))
             {
                 using (var connection = new TestConnection())
                 {
@@ -692,11 +651,10 @@ namespace Microsoft.AspNet.Server.KestrelTests
             }
         }
 
-        [Theory]
-        [MemberData(nameof(ConnectionFilterData))]
-        public async Task ConnectionClosesWhenFinReceivedBeforeRequestCompletes(ServiceContext testContext)
+        [Fact]
+        public async Task ConnectionClosesWhenFinReceivedBeforeRequestCompletes()
         {
-            using (var server = new TestServer(AppChunked, testContext))
+            using (var server = new TestServer(AppChunked))
             {
                 using (var connection = new TestConnection())
                 {
@@ -734,9 +692,8 @@ namespace Microsoft.AspNet.Server.KestrelTests
             }
         }
 
-        [Theory]
-        [MemberData(nameof(ConnectionFilterData))]
-        public async Task ThrowingInOnStartingResultsIn500Response(ServiceContext testContext)
+        [Fact]
+        public async Task ThrowingInOnStartingResultsIn500Response()
         {
             using (var server = new TestServer(frame =>
             {
@@ -751,7 +708,7 @@ namespace Microsoft.AspNet.Server.KestrelTests
                 // If we write to the response stream, we will not get a 500.
 
                 return Task.FromResult<object>(null);
-            }, testContext))
+            }))
             {
                 using (var connection = new TestConnection())
                 {
@@ -783,9 +740,8 @@ namespace Microsoft.AspNet.Server.KestrelTests
             }
         }
 
-        [Theory]
-        [MemberData(nameof(ConnectionFilterData))]
-        public async Task ThrowingInOnStartingResultsInFailedWrites(ServiceContext testContext)
+        [Fact]
+        public async Task ThrowingInOnStartingResultsInFailedWrites()
         {
             using (var server = new TestServer(async frame =>
             {
@@ -806,7 +762,7 @@ namespace Microsoft.AspNet.Server.KestrelTests
 
                 // The second write should succeed since the OnStarting callback will not be called again
                 await frame.ResponseBody.WriteAsync(Encoding.ASCII.GetBytes("Exception!!"), 0, 11);
-            }, testContext))
+            }))
             {
                 using (var connection = new TestConnection())
                 {
