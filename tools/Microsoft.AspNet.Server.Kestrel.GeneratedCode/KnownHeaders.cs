@@ -167,7 +167,6 @@ namespace Microsoft.AspNet.Server.Kestrel.GeneratedCode
             return $@"
 using System;
 using System.Collections.Generic;
-using Microsoft.AspNet.Server.Kestrel.Extensions;
 using Microsoft.Extensions.Primitives;
 
 namespace Microsoft.AspNet.Server.Kestrel.Http 
@@ -196,7 +195,14 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
 
         protected override int GetCountFast()
         {{
-            return _bits.BitCount() + (MaybeUnknown?.Count ?? 0);
+            var count = MaybeUnknown?.Count ?? 0;
+            {Each(loop.Headers, header => $@"
+                if ({header.TestBit()}) 
+                {{
+                    ++count;
+                }}
+            ")}
+            return count;
         }}
 
         protected override StringValues GetValueFast(string key)
