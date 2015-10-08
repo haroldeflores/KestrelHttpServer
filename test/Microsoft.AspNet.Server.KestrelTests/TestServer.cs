@@ -19,17 +19,8 @@ namespace Microsoft.AspNet.Server.KestrelTests
         private IDisposable _server;
 
         public TestServer(Func<Frame, Task> app)
-            : this(app, new TestServiceContext())
         {
-        }
-
-        public TestServer(Func<Frame, Task> app, ServiceContext context)
-            : this(app, context, "http://localhost:54321/")
-        {
-        }
-        public TestServer(Func<Frame, Task> app, ServiceContext context, string serverAddress)
-        {
-            Create(app, context, serverAddress);
+            Create(app);
         }
 
         ILibraryManager LibraryManager
@@ -54,14 +45,16 @@ namespace Microsoft.AspNet.Server.KestrelTests
             }
         }
 
-        public void Create(Func<Frame, Task> app, ServiceContext context, string serverAddress)
+        public void Create(Func<Frame, Task> app)
         {
             _engine = new KestrelEngine(
                 LibraryManager, 
-                context);
+                new TestServiceContext());
             _engine.Start(1);
             _server = _engine.CreateServer(
-                ServerAddress.FromUrl(serverAddress),
+                "http",
+                "localhost",
+                54321,
                 app);
         }
 

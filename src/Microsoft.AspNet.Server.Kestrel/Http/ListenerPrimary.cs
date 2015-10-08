@@ -6,7 +6,7 @@ using System.Collections.Generic;
 using System.Threading.Tasks;
 using Microsoft.AspNet.Server.Kestrel.Infrastructure;
 using Microsoft.AspNet.Server.Kestrel.Networking;
-using Microsoft.Extensions.Logging;
+using Microsoft.Framework.Logging;
 
 namespace Microsoft.AspNet.Server.Kestrel.Http
 {
@@ -31,11 +31,13 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
 
         public async Task StartAsync(
             string pipeName,
-            ServerAddress address,
+            string scheme,
+            string host,
+            int port,
             KestrelThread thread,
             Func<Frame, Task> application)
         {
-            await StartAsync(address, thread, application).ConfigureAwait(false);
+            await StartAsync(scheme, host, port, thread, application).ConfigureAwait(false);
 
             await Thread.PostAsync(_ =>
             {

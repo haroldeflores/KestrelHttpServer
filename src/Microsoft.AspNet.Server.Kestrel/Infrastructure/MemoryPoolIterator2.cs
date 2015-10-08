@@ -11,7 +11,7 @@ namespace Microsoft.AspNet.Server.Kestrel.Infrastructure
         /// Array of "minus one" bytes of the length of SIMD operations on the current hardware. Used as an argument in the
         /// vector dot product that counts matching character occurence.
         /// </summary>
-        private static Vector<byte> _dotCount = new Vector<byte>(Byte.MaxValue); 
+        private static Vector<byte> _dotCount = new Vector<byte>(Byte.MaxValue);
 
         /// <summary>
         /// Array of negative numbers starting at 0 and continuing for the length of SIMD operations on the current hardware.
@@ -51,14 +51,12 @@ namespace Microsoft.AspNet.Server.Kestrel.Infrastructure
                 }
                 else
                 {
-                    var block = _block.Next;
-                    while (block != null)
+                    for (var block = _block.Next; block != null; block = block.Next)
                     {
                         if (block.Start < block.End)
                         {
-                            return false; // subsequent block has data - IsEnd is false
+                            return true;
                         }
-                        block = block.Next;
                     }
                     return true;
                 }
@@ -190,7 +188,7 @@ namespace Microsoft.AspNet.Server.Kestrel.Infrastructure
                             following = vectorStride;
                         }
                     }
-                    while (following > 0)
+                    for (; following != 0; following--, index++)
                     {
                         if (block.Array[index] == byte0)
                         {
@@ -198,8 +196,6 @@ namespace Microsoft.AspNet.Server.Kestrel.Infrastructure
                             _index = index;
                             return char0;
                         }
-                        following--;
-                        index++;
                     }
                 }
             }
@@ -273,7 +269,7 @@ namespace Microsoft.AspNet.Server.Kestrel.Infrastructure
                             following = vectorStride;
                         }
                     }
-                    while (following > 0)
+                    for (; following != 0; following--, index++)
                     {
                         var byteIndex = block.Array[index];
                         if (byteIndex == byte0)
@@ -288,8 +284,6 @@ namespace Microsoft.AspNet.Server.Kestrel.Infrastructure
                             _index = index;
                             return char1;
                         }
-                        following--;
-                        index++;
                     }
                 }
             }
@@ -448,6 +442,7 @@ namespace Microsoft.AspNet.Server.Kestrel.Infrastructure
                 else
                 {
                     Buffer.BlockCopy(block.Array, index, array, offset, following);
+                    offset += following;
                     remaining -= following;
                     block = block.Next;
                     index = block.Start;

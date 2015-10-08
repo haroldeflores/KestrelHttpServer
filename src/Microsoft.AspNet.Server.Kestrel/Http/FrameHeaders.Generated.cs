@@ -1,7 +1,7 @@
 
 using System;
 using System.Collections.Generic;
-using Microsoft.Extensions.Primitives;
+using Microsoft.Framework.Primitives;
 
 namespace Microsoft.AspNet.Server.Kestrel.Http 
 {

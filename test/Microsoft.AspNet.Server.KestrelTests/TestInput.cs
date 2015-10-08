@@ -66,18 +66,16 @@ namespace Microsoft.AspNet.Server.KestrelTests
         {
         }
 
-        Task IFrameControl.WriteAsync(ArraySegment<byte> data, CancellationToken cancellationToken)
+        async Task IFrameControl.WriteAsync(ArraySegment<byte> data, CancellationToken cancellationToken)
         {
-            return Task.FromResult(0);
         }
 
         void IFrameControl.Flush()
         {
         }
 
-        Task IFrameControl.FlushAsync(CancellationToken cancellationToken)
+        async Task IFrameControl.FlushAsync(CancellationToken cancellationToken)
         {
-            return Task.FromResult(0);
         }
     }
 }
