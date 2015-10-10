@@ -192,17 +192,9 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
             }}
         }}
         ")}
-
         protected override int GetCountFast()
         {{
-            var count = MaybeUnknown?.Count ?? 0;
-            {Each(loop.Headers, header => $@"
-                if ({header.TestBit()}) 
-                {{
-                    ++count;
-                }}
-            ")}
-            return count;
+            return BitCount(_bits) + (MaybeUnknown?.Count ?? 0);
         }}
 
         protected override StringValues GetValueFast(string key)
