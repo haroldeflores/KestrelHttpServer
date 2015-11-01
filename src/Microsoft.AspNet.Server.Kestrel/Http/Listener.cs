@@ -30,22 +30,19 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
             Thread = thread;
             Application = application;
 
-            var tcs = new TaskCompletionSource<int>(this);
-
-            Thread.Post(tcs2 =>
+            var tcs = new TaskCompletionSource<int>();
+            Thread.Post(_ =>
             {
                 try
                 {
-                    var listener = ((Listener)tcs2.Task.AsyncState);
-                    listener.ListenSocket = listener.CreateListenSocket();
-                    tcs2.SetResult(0);
+                    ListenSocket = CreateListenSocket();
+                    tcs.SetResult(0);
                 }
                 catch (Exception ex)
                 {
-                    tcs2.SetException(ex);
+                    tcs.SetException(ex);
                 }
-            }, tcs);
-
+            }, null);
             return tcs.Task;
         }
 
@@ -88,22 +85,21 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
             // the exception that stopped the event loop will never be surfaced.
             if (Thread.FatalError == null && ListenSocket != null)
             {
-                var tcs = new TaskCompletionSource<int>(this);
+                var tcs = new TaskCompletionSource<int>();
                 Thread.Post(
-                    tcs2 =>
+                    _ =>
                     {
                         try
                         {
-                            var socket = (Listener)tcs2.Task.AsyncState;
-                            socket.ListenSocket.Dispose();
-                            tcs2.SetResult(0);
+                            ListenSocket.Dispose();
+                            tcs.SetResult(0);
                         }
                         catch (Exception ex)
                         {
-                            tcs2.SetException(ex);
+                            tcs.SetException(ex);
                         }
                     },
-                    tcs);
+                    null);
 
                 // REVIEW: Should we add a timeout here to be safe?
                 tcs.Task.Wait();
