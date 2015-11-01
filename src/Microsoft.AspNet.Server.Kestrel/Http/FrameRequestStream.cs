@@ -11,8 +11,6 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
     public class FrameRequestStream : Stream
     {
         private readonly MessageBody _body;
-        private bool _stopped;
-        private bool _aborted;
 
         public FrameRequestStream(MessageBody body)
         {
@@ -52,30 +50,12 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
 
         public override int Read(byte[] buffer, int offset, int count)
         {
-            if (_stopped)
-            {
-                throw new ObjectDisposedException(nameof(FrameRequestStream));
-            }
-            if (_aborted)
-            {
-                throw new IOException("The request has been aborted.");
-            }
-
             return ReadAsync(buffer, offset, count).GetAwaiter().GetResult();
         }
 
 #if NET451
         public override IAsyncResult BeginRead(byte[] buffer, int offset, int count, AsyncCallback callback, object state)
         {
-            if (_stopped)
-            {
-                throw new ObjectDisposedException(nameof(FrameRequestStream));
-            }
-            if (_aborted)
-            {
-                throw new IOException("The request has been aborted.");
-            }
-
             var task = ReadAsync(buffer, offset, count, CancellationToken.None, state);
             if (callback != null)
             {
@@ -86,20 +66,11 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
 
         public override int EndRead(IAsyncResult asyncResult)
         {
-            return ((Task<int>)asyncResult).GetAwaiter().GetResult();
+            return ((Task<int>)asyncResult).Result;
         }
 
         private Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken, object state)
         {
-            if (_stopped)
-            {
-                throw new ObjectDisposedException(nameof(FrameRequestStream));
-            }
-            if (_aborted)
-            {
-                throw new IOException("The request has been aborted.");
-            }
-
             var tcs = new TaskCompletionSource<int>(state);
             var task = _body.ReadAsync(new ArraySegment<byte>(buffer, offset, count), cancellationToken);
             task.ContinueWith((task2, state2) =>
@@ -124,35 +95,12 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
 
         public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
         {
-            if (_stopped)
-            {
-                throw new ObjectDisposedException(nameof(FrameRequestStream));
-            }
-            if (_aborted)
-            {
-                throw new IOException("The request has been aborted.");
-            }
-
             return _body.ReadAsync(new ArraySegment<byte>(buffer, offset, count), cancellationToken);
         }
 
         public override void Write(byte[] buffer, int offset, int count)
         {
             throw new NotImplementedException();
-        }
-
-        public void StopAcceptingReads()
-        {
-            // Can't use dispose (or close) as can be disposed too early by user code
-            // As exampled in EngineTests.ZeroContentLengthNotSetAutomaticallyForCertainStatusCodes
-            _stopped = true;
-        }
-
-        public void Abort()
-        {
-            // We don't want to throw an ODE until the app func actually completes.
-            // If the request is aborted, we throw an IOException instead.
-            _aborted = true;
         }
     }
 }

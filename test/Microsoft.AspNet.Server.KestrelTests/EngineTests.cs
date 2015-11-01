@@ -6,10 +6,8 @@ using System.IO;
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
-using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.AspNet.Http;
-using Microsoft.AspNet.Http.Features;
 using Microsoft.AspNet.Server.Kestrel;
 using Microsoft.AspNet.Server.Kestrel.Filter;
 using Microsoft.AspNet.Testing.xunit;
@@ -924,140 +922,6 @@ namespace Microsoft.AspNet.Server.KestrelTests
                         "",
                         "Hello World");
                 }
-            }
-        }
-
-        [Theory]
-        [MemberData(nameof(ConnectionFilterData))]
-        public async Task RequestsCanBeAbortedMidRead(ServiceContext testContext)
-        {
-            var readTcs = new TaskCompletionSource<object>();
-            var registrationTcs = new TaskCompletionSource<int>();
-            var requestId = 0;
-
-            using (var server = new TestServer(async httpContext =>
-            {
-                requestId++;
-
-                var response = httpContext.Response;
-                var request = httpContext.Request;
-                var lifetime = httpContext.Features.Get<IHttpRequestLifetimeFeature>();
-
-                lifetime.RequestAborted.Register(() => registrationTcs.TrySetResult(requestId));
-
-                if (requestId == 1)
-                {
-                    response.Headers.Clear();
-                    response.Headers["Content-Length"] = new[] { "5" };
-
-                    await response.WriteAsync("World");
-                }
-                else
-                {
-                    var readTask = request.Body.CopyToAsync(Stream.Null);
-
-                    lifetime.Abort();
-
-                    try
-                    {
-                        await readTask;
-                    }
-                    catch (Exception ex)
-                    {
-                        readTcs.SetException(ex);
-                        throw;
-                    }
-
-                    readTcs.SetCanceled();
-                }
-            }, testContext))
-            {
-                using (var connection = new TestConnection())
-                {
-                    // Never send the body so CopyToAsync always fails.
-                    await connection.Send(
-                        "POST / HTTP/1.1",
-                        "Content-Length: 5",
-                        "",
-                        "HelloPOST / HTTP/1.1",
-                        "Content-Length: 5",
-                        "",
-                        "");
-
-                    await connection.ReceiveEnd(
-                        "HTTP/1.1 200 OK",
-                        "Content-Length: 5",
-                        "",
-                        "World");
-                }
-            }
-
-            await Assert.ThrowsAsync<IOException>(async () => await readTcs.Task);
-
-            // The cancellation token for only the last request should be triggered.
-            var abortedRequestId = await registrationTcs.Task;
-            Assert.Equal(2, abortedRequestId);
-        }
-
-        [Theory]
-        [MemberData(nameof(ConnectionFilterData))]
-        public async Task FailedWritesResultInAbortedRequest(ServiceContext testContext)
-        {
-            var writeTcs = new TaskCompletionSource<object>();
-            var registrationWh = new ManualResetEventSlim();
-            var connectionCloseWh = new ManualResetEventSlim();
-
-            using (var server = new TestServer(async httpContext =>
-            {
-                var response = httpContext.Response;
-                var request = httpContext.Request;
-                var lifetime = httpContext.Features.Get<IHttpRequestLifetimeFeature>();
-
-                lifetime.RequestAborted.Register(() => registrationWh.Set());
-
-                await request.Body.CopyToAsync(Stream.Null);
-                connectionCloseWh.Wait();
-
-                response.Headers.Clear();
-                response.Headers["Content-Length"] = new[] { "5" };
-
-                try
-                {
-                    // Ensure write is long enough to disable write-behind buffering
-                    for (int i = 0; i < 10; i++)
-                    {
-                        await response.WriteAsync(new string('a', 65537));
-                    }
-                }
-                catch (Exception ex)
-                {
-                    writeTcs.SetException(ex);
-
-                    // Give a chance for RequestAborted to trip before the app completes
-                    registrationWh.Wait(1000);
-
-                    throw;
-                }
-
-                writeTcs.SetCanceled();
-            }, testContext))
-            {
-                using (var connection = new TestConnection())
-                {
-                    await connection.Send(
-                        "POST / HTTP/1.1",
-                        "Content-Length: 5",
-                        "",
-                        "Hello");
-                    // Don't wait to receive the response. Just close the socket.
-                }
-
-                connectionCloseWh.Set();
-
-                // Write failed
-                await Assert.ThrowsAsync<IOException>(async () => await writeTcs.Task);
-                // RequestAborted tripped
-                Assert.True(registrationWh.Wait(200));
             }
         }
 

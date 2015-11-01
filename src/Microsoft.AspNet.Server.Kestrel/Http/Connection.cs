@@ -42,7 +42,7 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
             _connectionId = Interlocked.Increment(ref _lastConnectionId);
 
             _rawSocketInput = new SocketInput(Memory2);
-            _rawSocketOutput = new SocketOutput(Thread, _socket, this, _connectionId, Log);
+            _rawSocketOutput = new SocketOutput(Thread, _socket, _connectionId, Log);
         }
 
         public void Start()
@@ -100,20 +100,6 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
             }
         }
 
-        public void Abort()
-        {
-            if (_frame != null)
-            {
-                // Frame.Abort calls user code while this method is always
-                // called from a libuv thread.
-                ThreadPool.QueueUserWorkItem(state =>
-                {
-                    var connection = (Connection)this;
-                    connection._frame.Abort();
-                }, this);
-            }
-        }
-
         private void ApplyConnectionFilter()
         {
             var filteredStreamAdapter = new FilteredStreamAdapter(_filterContext.Connection, Memory2, Log);
@@ -166,13 +152,7 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
             {
                 handle.Libuv.Check(status, out error);
             }
-
             _rawSocketInput.IncomingComplete(readCount, error);
-
-            if (errorDone)
-            {
-                Abort();
-            }
         }
 
         private Frame CreateFrame()
