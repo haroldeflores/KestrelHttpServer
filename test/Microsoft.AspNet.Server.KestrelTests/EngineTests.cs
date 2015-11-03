@@ -367,7 +367,7 @@ namespace Microsoft.AspNet.Server.KestrelTests
         {
             using (var server = new TestServer(App, testContext))
             {
-                var socket = new Socket(SocketType.Stream, ProtocolType.IP);
+                var socket = new Socket(SocketType.Stream, ProtocolType.Tcp);
                 socket.Connect(IPAddress.Loopback, 54321);
                 await Task.Delay(200);
                 socket.Dispose();
@@ -904,12 +904,12 @@ namespace Microsoft.AspNet.Server.KestrelTests
 
             public IDisposable BeginScopeImpl(object state)
             {
-                throw new NotImplementedException();
+                return new Disposable(() => { });
             }
 
             public bool IsEnabled(LogLevel logLevel)
             {
-                throw new NotImplementedException();
+                return true;
             }
 
             public void Log(LogLevel logLevel, int eventId, object state, Exception exception, Func<object, Exception, string> formatter)
