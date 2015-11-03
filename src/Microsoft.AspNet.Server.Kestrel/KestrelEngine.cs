@@ -3,7 +3,8 @@
 
 using System;
 using System.Collections.Generic;
-using Microsoft.AspNet.Http;
+using System.Threading.Tasks;
+using Microsoft.AspNet.Http.Features;
 using Microsoft.AspNet.Server.Kestrel.Http;
 using Microsoft.AspNet.Server.Kestrel.Networking;
 
@@ -48,7 +49,7 @@ namespace Microsoft.AspNet.Server.Kestrel
             Threads.Clear();
         }
 
-        public IDisposable CreateServer(ServerAddress address, RequestDelegate application)
+        public IDisposable CreateServer(ServerAddress address, Func<IFeatureCollection, Task> application)
         {
             var listeners = new List<IDisposable>();
 

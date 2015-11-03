@@ -24,7 +24,7 @@ namespace Microsoft.AspNet.Server.Kestrel.FunctionalTests
                 .Build();
 
             var hostBuilder = new WebHostBuilder(config);
-            hostBuilder.UseServerFactory("Microsoft.AspNet.Server.Kestrel");
+            hostBuilder.UseServer("Microsoft.AspNet.Server.Kestrel");
             hostBuilder.UseStartup(app =>
             {
                 app.Run(async context =>

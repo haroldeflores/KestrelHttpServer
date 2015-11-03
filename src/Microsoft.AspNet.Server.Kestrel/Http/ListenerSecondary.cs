@@ -4,7 +4,6 @@
 using System;
 using System.Runtime.InteropServices;
 using System.Threading.Tasks;
-using Microsoft.AspNet.Http;
 using Microsoft.AspNet.Server.Kestrel.Infrastructure;
 using Microsoft.AspNet.Server.Kestrel.Networking;
 using Microsoft.Extensions.Logging;
@@ -27,7 +26,7 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
             string pipeName,
             ServerAddress address,
             KestrelThread thread,
-            RequestDelegate application)
+            Func<Frame, Task> application)
         {
             ServerAddress = address;
             Thread = thread;
