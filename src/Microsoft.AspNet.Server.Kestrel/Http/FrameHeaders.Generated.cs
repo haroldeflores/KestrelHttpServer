@@ -51,6 +51,7 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
         private StringValues _TE;
         private StringValues _Translate;
         private StringValues _UserAgent;
+
         
         public StringValues HeaderCacheControl
         {
@@ -3874,7 +3875,7 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
                             else
                             {
                                 _bits |= 1L;
-                                _CacheControl = new StringValues(value);
+                                _CacheControl = new[] {value};
                             }
                             return;
                         }
@@ -3888,7 +3889,7 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
                             else
                             {
                                 _bits |= 131072L;
-                                _ContentRange = new StringValues(value);
+                                _ContentRange = new[] {value};
                             }
                             return;
                         }
@@ -3902,7 +3903,7 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
                             else
                             {
                                 _bits |= 524288L;
-                                _LastModified = new StringValues(value);
+                                _LastModified = new[] {value};
                             }
                             return;
                         }
@@ -3916,7 +3917,7 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
                             else
                             {
                                 _bits |= 16777216L;
-                                _Authorization = new StringValues(value);
+                                _Authorization = new[] {value};
                             }
                             return;
                         }
@@ -3930,7 +3931,7 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
                             else
                             {
                                 _bits |= 2147483648L;
-                                _IfNoneMatch = new StringValues(value);
+                                _IfNoneMatch = new[] {value};
                             }
                             return;
                         }
@@ -3948,7 +3949,7 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
                             else
                             {
                                 _bits |= 2L;
-                                _Connection = new StringValues(value);
+                                _Connection = new[] {value};
                             }
                             return;
                         }
@@ -3962,7 +3963,7 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
                             else
                             {
                                 _bits |= 8L;
-                                _KeepAlive = new StringValues(value);
+                                _KeepAlive = new[] {value};
                             }
                             return;
                         }
@@ -3976,7 +3977,7 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
                             else
                             {
                                 _bits |= 1099511627776L;
-                                _UserAgent = new StringValues(value);
+                                _UserAgent = new[] {value};
                             }
                             return;
                         }
@@ -3994,7 +3995,7 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
                             else
                             {
                                 _bits |= 4L;
-                                _Date = new StringValues(value);
+                                _Date = new[] {value};
                             }
                             return;
                         }
@@ -4008,7 +4009,7 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
                             else
                             {
                                 _bits |= 134217728L;
-                                _From = new StringValues(value);
+                                _From = new[] {value};
                             }
                             return;
                         }
@@ -4022,7 +4023,7 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
                             else
                             {
                                 _bits |= 268435456L;
-                                _Host = new StringValues(value);
+                                _Host = new[] {value};
                             }
                             return;
                         }
@@ -4040,7 +4041,7 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
                             else
                             {
                                 _bits |= 16L;
-                                _Pragma = new StringValues(value);
+                                _Pragma = new[] {value};
                             }
                             return;
                         }
@@ -4054,7 +4055,7 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
                             else
                             {
                                 _bits |= 1048576L;
-                                _Accept = new StringValues(value);
+                                _Accept = new[] {value};
                             }
                             return;
                         }
@@ -4068,7 +4069,7 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
                             else
                             {
                                 _bits |= 33554432L;
-                                _Cookie = new StringValues(value);
+                                _Cookie = new[] {value};
                             }
                             return;
                         }
@@ -4082,7 +4083,7 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
                             else
                             {
                                 _bits |= 67108864L;
-                                _Expect = new StringValues(value);
+                                _Expect = new[] {value};
                             }
                             return;
                         }
@@ -4100,7 +4101,7 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
                             else
                             {
                                 _bits |= 32L;
-                                _Trailer = new StringValues(value);
+                                _Trailer = new[] {value};
                             }
                             return;
                         }
@@ -4114,7 +4115,7 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
                             else
                             {
                                 _bits |= 128L;
-                                _Upgrade = new StringValues(value);
+                                _Upgrade = new[] {value};
                             }
                             return;
                         }
@@ -4128,7 +4129,7 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
                             else
                             {
                                 _bits |= 512L;
-                                _Warning = new StringValues(value);
+                                _Warning = new[] {value};
                             }
                             return;
                         }
@@ -4142,7 +4143,7 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
                             else
                             {
                                 _bits |= 262144L;
-                                _Expires = new StringValues(value);
+                                _Expires = new[] {value};
                             }
                             return;
                         }
@@ -4156,7 +4157,7 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
                             else
                             {
                                 _bits |= 68719476736L;
-                                _Referer = new StringValues(value);
+                                _Referer = new[] {value};
                             }
                             return;
                         }
@@ -4174,7 +4175,7 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
                             else
                             {
                                 _bits |= 64L;
-                                _TransferEncoding = new StringValues(value);
+                                _TransferEncoding = new[] {value};
                             }
                             return;
                         }
@@ -4188,7 +4189,7 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
                             else
                             {
                                 _bits |= 1073741824L;
-                                _IfModifiedSince = new StringValues(value);
+                                _IfModifiedSince = new[] {value};
                             }
                             return;
                         }
@@ -4206,7 +4207,7 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
                             else
                             {
                                 _bits |= 256L;
-                                _Via = new StringValues(value);
+                                _Via = new[] {value};
                             }
                             return;
                         }
@@ -4224,7 +4225,7 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
                             else
                             {
                                 _bits |= 1024L;
-                                _Allow = new StringValues(value);
+                                _Allow = new[] {value};
                             }
                             return;
                         }
@@ -4238,7 +4239,7 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
                             else
                             {
                                 _bits |= 137438953472L;
-                                _Range = new StringValues(value);
+                                _Range = new[] {value};
                             }
                             return;
                         }
@@ -4256,7 +4257,7 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
                             else
                             {
                                 _bits |= 2048L;
-                                _ContentLength = new StringValues(value);
+                                _ContentLength = new[] {value};
                             }
                             return;
                         }
@@ -4270,7 +4271,7 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
                             else
                             {
                                 _bits |= 2097152L;
-                                _AcceptCharset = new StringValues(value);
+                                _AcceptCharset = new[] {value};
                             }
                             return;
                         }
@@ -4288,7 +4289,7 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
                             else
                             {
                                 _bits |= 4096L;
-                                _ContentType = new StringValues(value);
+                                _ContentType = new[] {value};
                             }
                             return;
                         }
@@ -4302,7 +4303,7 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
                             else
                             {
                                 _bits |= 17179869184L;
-                                _MaxForwards = new StringValues(value);
+                                _MaxForwards = new[] {value};
                             }
                             return;
                         }
@@ -4320,7 +4321,7 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
                             else
                             {
                                 _bits |= 8192L;
-                                _ContentEncoding = new StringValues(value);
+                                _ContentEncoding = new[] {value};
                             }
                             return;
                         }
@@ -4334,7 +4335,7 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
                             else
                             {
                                 _bits |= 16384L;
-                                _ContentLanguage = new StringValues(value);
+                                _ContentLanguage = new[] {value};
                             }
                             return;
                         }
@@ -4348,7 +4349,7 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
                             else
                             {
                                 _bits |= 32768L;
-                                _ContentLocation = new StringValues(value);
+                                _ContentLocation = new[] {value};
                             }
                             return;
                         }
@@ -4366,7 +4367,7 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
                             else
                             {
                                 _bits |= 65536L;
-                                _ContentMD5 = new StringValues(value);
+                                _ContentMD5 = new[] {value};
                             }
                             return;
                         }
@@ -4384,7 +4385,7 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
                             else
                             {
                                 _bits |= 4194304L;
-                                _AcceptEncoding = new StringValues(value);
+                                _AcceptEncoding = new[] {value};
                             }
                             return;
                         }
@@ -4398,7 +4399,7 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
                             else
                             {
                                 _bits |= 8388608L;
-                                _AcceptLanguage = new StringValues(value);
+                                _AcceptLanguage = new[] {value};
                             }
                             return;
                         }
@@ -4416,7 +4417,7 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
                             else
                             {
                                 _bits |= 536870912L;
-                                _IfMatch = new StringValues(value);
+                                _IfMatch = new[] {value};
                             }
                             return;
                         }
@@ -4430,7 +4431,7 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
                             else
                             {
                                 _bits |= 4294967296L;
-                                _IfRange = new StringValues(value);
+                                _IfRange = new[] {value};
                             }
                             return;
                         }
@@ -4448,7 +4449,7 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
                             else
                             {
                                 _bits |= 8589934592L;
-                                _IfUnmodifiedSince = new StringValues(value);
+                                _IfUnmodifiedSince = new[] {value};
                             }
                             return;
                         }
@@ -4462,7 +4463,7 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
                             else
                             {
                                 _bits |= 34359738368L;
-                                _ProxyAuthorization = new StringValues(value);
+                                _ProxyAuthorization = new[] {value};
                             }
                             return;
                         }
@@ -4480,7 +4481,7 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
                             else
                             {
                                 _bits |= 274877906944L;
-                                _TE = new StringValues(value);
+                                _TE = new[] {value};
                             }
                             return;
                         }
@@ -4498,7 +4499,7 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
                             else
                             {
                                 _bits |= 549755813888L;
-                                _Translate = new StringValues(value);
+                                _Translate = new[] {value};
                             }
                             return;
                         }
@@ -5019,6 +5020,7 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
         private StringValues _SetCookie;
         private StringValues _Vary;
         private StringValues _WWWAuthenticate;
+
         
         public StringValues HeaderCacheControl
         {
@@ -7849,7 +7851,7 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
                             else
                             {
                                 _bits |= 1L;
-                                _CacheControl = new StringValues(value);
+                                _CacheControl = new[] {value};
                             }
                             return;
                         }
@@ -7863,7 +7865,7 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
                             else
                             {
                                 _bits |= 131072L;
-                                _ContentRange = new StringValues(value);
+                                _ContentRange = new[] {value};
                             }
                             return;
                         }
@@ -7877,7 +7879,7 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
                             else
                             {
                                 _bits |= 524288L;
-                                _LastModified = new StringValues(value);
+                                _LastModified = new[] {value};
                             }
                             return;
                         }
@@ -7891,7 +7893,7 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
                             else
                             {
                                 _bits |= 1048576L;
-                                _AcceptRanges = new StringValues(value);
+                                _AcceptRanges = new[] {value};
                             }
                             return;
                         }
@@ -7909,7 +7911,7 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
                             else
                             {
                                 _bits |= 2L;
-                                _Connection = new StringValues(value);
+                                _Connection = new[] {value};
                             }
                             return;
                         }
@@ -7923,7 +7925,7 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
                             else
                             {
                                 _bits |= 8L;
-                                _KeepAlive = new StringValues(value);
+                                _KeepAlive = new[] {value};
                             }
                             return;
                         }
@@ -7937,7 +7939,7 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
                             else
                             {
                                 _bits |= 134217728L;
-                                _SetCookie = new StringValues(value);
+                                _SetCookie = new[] {value};
                             }
                             return;
                         }
@@ -7955,7 +7957,7 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
                             else
                             {
                                 _bits |= 4L;
-                                _Date = new StringValues(value);
+                                _Date = new[] {value};
                             }
                             return;
                         }
@@ -7969,7 +7971,7 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
                             else
                             {
                                 _bits |= 4194304L;
-                                _ETag = new StringValues(value);
+                                _ETag = new[] {value};
                             }
                             return;
                         }
@@ -7983,7 +7985,7 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
                             else
                             {
                                 _bits |= 268435456L;
-                                _Vary = new StringValues(value);
+                                _Vary = new[] {value};
                             }
                             return;
                         }
@@ -8001,7 +8003,7 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
                             else
                             {
                                 _bits |= 16L;
-                                _Pragma = new StringValues(value);
+                                _Pragma = new[] {value};
                             }
                             return;
                         }
@@ -8015,7 +8017,7 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
                             else
                             {
                                 _bits |= 67108864L;
-                                _Server = new StringValues(value);
+                                _Server = new[] {value};
                             }
                             return;
                         }
@@ -8033,7 +8035,7 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
                             else
                             {
                                 _bits |= 32L;
-                                _Trailer = new StringValues(value);
+                                _Trailer = new[] {value};
                             }
                             return;
                         }
@@ -8047,7 +8049,7 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
                             else
                             {
                                 _bits |= 128L;
-                                _Upgrade = new StringValues(value);
+                                _Upgrade = new[] {value};
                             }
                             return;
                         }
@@ -8061,7 +8063,7 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
                             else
                             {
                                 _bits |= 512L;
-                                _Warning = new StringValues(value);
+                                _Warning = new[] {value};
                             }
                             return;
                         }
@@ -8075,7 +8077,7 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
                             else
                             {
                                 _bits |= 262144L;
-                                _Expires = new StringValues(value);
+                                _Expires = new[] {value};
                             }
                             return;
                         }
@@ -8093,7 +8095,7 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
                             else
                             {
                                 _bits |= 64L;
-                                _TransferEncoding = new StringValues(value);
+                                _TransferEncoding = new[] {value};
                             }
                             return;
                         }
@@ -8107,7 +8109,7 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
                             else
                             {
                                 _bits |= 16777216L;
-                                _ProxyAutheticate = new StringValues(value);
+                                _ProxyAutheticate = new[] {value};
                             }
                             return;
                         }
@@ -8125,7 +8127,7 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
                             else
                             {
                                 _bits |= 256L;
-                                _Via = new StringValues(value);
+                                _Via = new[] {value};
                             }
                             return;
                         }
@@ -8139,7 +8141,7 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
                             else
                             {
                                 _bits |= 2097152L;
-                                _Age = new StringValues(value);
+                                _Age = new[] {value};
                             }
                             return;
                         }
@@ -8157,7 +8159,7 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
                             else
                             {
                                 _bits |= 1024L;
-                                _Allow = new StringValues(value);
+                                _Allow = new[] {value};
                             }
                             return;
                         }
@@ -8175,7 +8177,7 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
                             else
                             {
                                 _bits |= 2048L;
-                                _ContentLength = new StringValues(value);
+                                _ContentLength = new[] {value};
                             }
                             return;
                         }
@@ -8193,7 +8195,7 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
                             else
                             {
                                 _bits |= 4096L;
-                                _ContentType = new StringValues(value);
+                                _ContentType = new[] {value};
                             }
                             return;
                         }
@@ -8211,7 +8213,7 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
                             else
                             {
                                 _bits |= 8192L;
-                                _ContentEncoding = new StringValues(value);
+                                _ContentEncoding = new[] {value};
                             }
                             return;
                         }
@@ -8225,7 +8227,7 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
                             else
                             {
                                 _bits |= 16384L;
-                                _ContentLanguage = new StringValues(value);
+                                _ContentLanguage = new[] {value};
                             }
                             return;
                         }
@@ -8239,7 +8241,7 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
                             else
                             {
                                 _bits |= 32768L;
-                                _ContentLocation = new StringValues(value);
+                                _ContentLocation = new[] {value};
                             }
                             return;
                         }
@@ -8253,7 +8255,7 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
                             else
                             {
                                 _bits |= 536870912L;
-                                _WWWAuthenticate = new StringValues(value);
+                                _WWWAuthenticate = new[] {value};
                             }
                             return;
                         }
@@ -8271,7 +8273,7 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
                             else
                             {
                                 _bits |= 65536L;
-                                _ContentMD5 = new StringValues(value);
+                                _ContentMD5 = new[] {value};
                             }
                             return;
                         }
@@ -8285,7 +8287,7 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
                             else
                             {
                                 _bits |= 33554432L;
-                                _RetryAfter = new StringValues(value);
+                                _RetryAfter = new[] {value};
                             }
                             return;
                         }
@@ -8303,7 +8305,7 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
                             else
                             {
                                 _bits |= 8388608L;
-                                _Location = new StringValues(value);
+                                _Location = new[] {value};
                             }
                             return;
                         }
