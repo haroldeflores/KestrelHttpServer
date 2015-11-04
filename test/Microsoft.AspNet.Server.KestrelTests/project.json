@@ -22,8 +22,7 @@
         }
     },
     "compilationOptions": {
-        "allowUnsafe": true,
-        "keyFile": "../../tools/Key.snk"
+        "allowUnsafe": true
     },
     "commands": {
         "run": "Microsoft.AspNet.Server.KestrelTests",

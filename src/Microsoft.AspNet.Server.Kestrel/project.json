@@ -67,8 +67,7 @@
     }
   },
   "compilationOptions": {
-    "allowUnsafe": true,
-    "keyFile": "../../tools/Key.snk"
+    "allowUnsafe": true
   },
   "scripts": {
     "prepare": [
