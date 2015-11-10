@@ -904,12 +904,12 @@ namespace Microsoft.AspNet.Server.KestrelTests
 
             public IDisposable BeginScopeImpl(object state)
             {
-                return new Disposable(() => { });
+                throw new NotImplementedException();
             }
 
             public bool IsEnabled(LogLevel logLevel)
             {
-                return true;
+                throw new NotImplementedException();
             }
 
             public void Log(LogLevel logLevel, int eventId, object state, Exception exception, Func<object, Exception, string> formatter)
