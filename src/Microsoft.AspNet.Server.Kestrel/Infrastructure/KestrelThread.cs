@@ -67,24 +67,10 @@ namespace Microsoft.AspNet.Server.Kestrel
             Post(OnStop, null);
             if (!_thread.Join((int)timeout.TotalMilliseconds))
             {
-                try
+                Post(OnStopRude, null);
+                if (!_thread.Join((int)timeout.TotalMilliseconds))
                 {
-                    Post(OnStopRude, null);
-                    if (!_thread.Join((int)timeout.TotalMilliseconds))
-                    {
-                        Post(OnStopImmediate, null);
-                        if (!_thread.Join((int)timeout.TotalMilliseconds))
-                        {
-#if NET451
-                            _thread.Abort();
-#endif
-                        }
-                    }
-                }
-                catch (ObjectDisposedException)
-                {
-                    // REVIEW: Should we log something here?
-                    // Until we rework this logic, ODEs are bound to happen sometimes.
+                    Post(OnStopImmediate, null);
                     if (!_thread.Join((int)timeout.TotalMilliseconds))
                     {
 #if NET451
@@ -93,7 +79,6 @@ namespace Microsoft.AspNet.Server.Kestrel
                     }
                 }
             }
-
             if (_closeError != null)
             {
                 _closeError.Throw();
@@ -232,7 +217,7 @@ namespace Microsoft.AspNet.Server.Kestrel
 
                 // run the loop one more time to delete the open handles
                 _post.Reference();
-                _post.Dispose();
+                _post.DangerousClose();
 
                 _engine.Libuv.walk(
                     _loop,
@@ -246,7 +231,7 @@ namespace Microsoft.AspNet.Server.Kestrel
                     },
                     IntPtr.Zero);
 
-                // Ensure the Dispose operations complete in the event loop.
+                // Ensure the "DangerousClose" operation completes in the event loop.
                 var ran2 = _loop.Run();
 
                 _loop.Dispose();
