@@ -15,7 +15,7 @@ namespace Microsoft.AspNet.Server.Kestrel
 
         public int ThreadCount { get; set; }
 
-        public bool NoDelay { get; set; } = true;
+        public bool NoDelay { get; set;  }
 
         public IConnectionFilter ConnectionFilter { get; set; }
 
