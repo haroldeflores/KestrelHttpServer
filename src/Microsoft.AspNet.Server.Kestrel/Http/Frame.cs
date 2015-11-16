@@ -43,7 +43,8 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
         private Task _requestProcessingTask;
         private volatile bool _requestProcessingStopping; // volatile, see: https://msdn.microsoft.com/en-us/library/x13ttww7.aspx
         private volatile bool _requestAborted;
-        private CancellationTokenSource _abortedCts;
+        private CancellationTokenSource _disconnectCts = new CancellationTokenSource();
+        private CancellationTokenSource _requestAbortCts;
 
         private FrameRequestStream _requestBody;
         private FrameResponseStream _responseBody;
@@ -145,8 +146,7 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
 
             _prepareRequest?.Invoke(this);
 
-            _abortedCts?.Dispose();
-            _abortedCts = null;
+            _requestAbortCts?.Dispose();
         }
 
         public void ResetResponseHeaders()
@@ -199,16 +199,11 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
                 ConnectionControl.End(ProduceEndType.SocketDisconnect);
                 SocketInput.AbortAwaiting();
 
-                _abortedCts?.Cancel();
+                _disconnectCts.Cancel();
             }
             catch (Exception ex)
             {
                 Log.LogError("Abort", ex);
-            }
-            finally
-            {
-                _abortedCts?.Dispose();
-                _abortedCts = null;
             }
         }
 
@@ -253,8 +248,8 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
                         ResponseBody = _responseBody;
                         DuplexStream = new FrameDuplexStream(RequestBody, ResponseBody);
 
-                        _abortedCts = new CancellationTokenSource();
-                        RequestAborted = _abortedCts.Token;
+                        _requestAbortCts = CancellationTokenSource.CreateLinkedTokenSource(_disconnectCts.Token);
+                        RequestAborted = _requestAbortCts.Token;
 
                         var httpContext = HttpContextFactory.Create(this);
                         try
@@ -307,8 +302,7 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
             {
                 try
                 {
-                    _abortedCts?.Dispose();
-                    _abortedCts = null;
+                    _disconnectCts.Dispose();
 
                     // If _requestAborted is set, the connection has already been closed.
                     if (!_requestAborted)
