@@ -67,6 +67,7 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
             Reset();
         }
 
+        public string Scheme { get; set; }
         public string Method { get; set; }
         public string RequestUri { get; set; }
         public string Path { get; set; }
@@ -102,6 +103,7 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
             ResetResponseHeaders();
             ResetFeatureCollection();
 
+            Scheme = null;
             Method = null;
             RequestUri = null;
             Path = null;
@@ -232,8 +234,10 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
 
                             await ProduceEnd();
 
-                            // Finish reading the request body in case the app did not.
-                            await MessageBody.Consume();
+                            while (await RequestBody.ReadAsync(_nullBuffer, 0, _nullBuffer.Length) != 0)
+                            {
+                                // Finish reading the request body in case the app did not.
+                            }
                         }
 
                         terminated = !_keepAlive;
