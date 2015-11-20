@@ -41,9 +41,7 @@ namespace Microsoft.AspNet.Server.Kestrel.Networking
 
         public unsafe void Write(
             UvStreamHandle handle,
-            MemoryPoolIterator2 start,
-            MemoryPoolIterator2 end,
-            int nBuffers,
+            ArraySegment<ArraySegment<byte>> bufs,
             Action<UvWriteReq, int, Exception, object> callback,
             object state)
         {
@@ -53,6 +51,7 @@ namespace Microsoft.AspNet.Server.Kestrel.Networking
                 _pins.Add(GCHandle.Alloc(this, GCHandleType.Normal));
 
                 var pBuffers = (Libuv.uv_buf_t*)_bufs;
+                var nBuffers = bufs.Count;
                 if (nBuffers > BUFFER_COUNT)
                 {
                     // create and pin buffer array when it's larger than the pre-allocated one
@@ -62,18 +61,16 @@ namespace Microsoft.AspNet.Server.Kestrel.Networking
                     pBuffers = (Libuv.uv_buf_t*)gcHandle.AddrOfPinnedObject();
                 }
 
-                var block = start.Block;
                 for (var index = 0; index < nBuffers; index++)
                 {
-                    var blockStart = block == start.Block ? start.Index : block.Data.Offset;
-                    var blockEnd = block == end.Block ? end.Index : block.Data.Offset + block.Data.Count;
-
                     // create and pin each segment being written
-                    pBuffers[index] = Libuv.buf_init(
-                        block.Pin() + blockStart,
-                        blockEnd - blockStart);
+                    var buf = bufs.Array[bufs.Offset + index];
 
-                    block = block.Next;
+                    var gcHandle = GCHandle.Alloc(buf.Array, GCHandleType.Pinned);
+                    _pins.Add(gcHandle);
+                    pBuffers[index] = Libuv.buf_init(
+                        gcHandle.AddrOfPinnedObject() + buf.Offset,
+                        buf.Count);
                 }
 
                 _callback = callback;
@@ -85,14 +82,6 @@ namespace Microsoft.AspNet.Server.Kestrel.Networking
                 _callback = null;
                 _state = null;
                 Unpin(this);
-
-                var block = start.Block;
-                for (var index = 0; index < nBuffers; index++)
-                {
-                    block.Unpin();
-                    block = block.Next;
-                }
-
                 throw;
             }
         }
