@@ -42,7 +42,7 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
             _connectionId = Interlocked.Increment(ref _lastConnectionId);
 
             _rawSocketInput = new SocketInput(Memory2);
-            _rawSocketOutput = new SocketOutput(Thread, _socket, this, _connectionId, Log);
+            _rawSocketOutput = new SocketOutput(Thread, _socket, Memory2, this, _connectionId, Log);
         }
 
         public void Start()
@@ -78,25 +78,33 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
                     Address = ServerAddress
                 };
 
-                ConnectionFilter.OnConnection(_filterContext).ContinueWith((task, state) =>
+                try
                 {
-                    var connection = (Connection)state;
+                    ConnectionFilter.OnConnection(_filterContext).ContinueWith((task, state) =>
+                    {
+                        var connection = (Connection)state;
 
-                    if (task.IsFaulted)
-                    {
-                        connection.Log.LogError("ConnectionFilter.OnConnection", task.Exception);
-                        connection.ConnectionControl.End(ProduceEndType.SocketDisconnect);
-                    }
-                    else if (task.IsCanceled)
-                    {
-                        connection.Log.LogError("ConnectionFilter.OnConnection Canceled");
-                        connection.ConnectionControl.End(ProduceEndType.SocketDisconnect);
-                    }
-                    else
-                    {
-                        connection.ApplyConnectionFilter();
-                    }
-                }, this);
+                        if (task.IsFaulted)
+                        {
+                            connection.Log.LogError("ConnectionFilter.OnConnection", task.Exception);
+                            connection.ConnectionControl.End(ProduceEndType.SocketDisconnect);
+                        }
+                        else if (task.IsCanceled)
+                        {
+                            connection.Log.LogError("ConnectionFilter.OnConnection Canceled");
+                            connection.ConnectionControl.End(ProduceEndType.SocketDisconnect);
+                        }
+                        else
+                        {
+                            connection.ApplyConnectionFilter();
+                        }
+                    }, this);
+                }
+                catch (Exception ex)
+                {
+                    Log.LogError("ConnectionFilter.OnConnection", ex);
+                    ConnectionControl.End(ProduceEndType.SocketDisconnect);
+                }
             }
         }
 
@@ -108,7 +116,7 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
                 // called from a libuv thread.
                 ThreadPool.QueueUserWorkItem(state =>
                 {
-                    var connection = (Connection)this;
+                    var connection = (Connection)state;
                     connection._frame.Abort();
                 }, this);
             }
