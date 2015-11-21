@@ -4,9 +4,9 @@
 using System.Security.Cryptography.X509Certificates;
 using Microsoft.AspNet.Builder;
 using Microsoft.AspNet.Http.Features;
-using Microsoft.AspNet.Server.Kestrel.Https;
+using Microsoft.AspNet.Server.Kestrel.Filter;
 
-namespace Microsoft.AspNet.Server.Kestrel.Filter
+namespace Microsoft.AspNet.Server.Kestrel.Https
 {
     public static class HttpsApplicationBuilderExtensions
     {

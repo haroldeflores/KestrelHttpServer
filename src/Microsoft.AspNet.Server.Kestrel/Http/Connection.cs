@@ -78,33 +78,25 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
                     Address = ServerAddress
                 };
 
-                try
+                ConnectionFilter.OnConnection(_filterContext).ContinueWith((task, state) =>
                 {
-                    ConnectionFilter.OnConnection(_filterContext).ContinueWith((task, state) =>
-                    {
-                        var connection = (Connection)state;
+                    var connection = (Connection)state;
 
-                        if (task.IsFaulted)
-                        {
-                            connection.Log.LogError("ConnectionFilter.OnConnection", task.Exception);
-                            connection.ConnectionControl.End(ProduceEndType.SocketDisconnect);
-                        }
-                        else if (task.IsCanceled)
-                        {
-                            connection.Log.LogError("ConnectionFilter.OnConnection Canceled");
-                            connection.ConnectionControl.End(ProduceEndType.SocketDisconnect);
-                        }
-                        else
-                        {
-                            connection.ApplyConnectionFilter();
-                        }
-                    }, this);
-                }
-                catch (Exception ex)
-                {
-                    Log.LogError("ConnectionFilter.OnConnection", ex);
-                    ConnectionControl.End(ProduceEndType.SocketDisconnect);
-                }
+                    if (task.IsFaulted)
+                    {
+                        connection.Log.LogError("ConnectionFilter.OnConnection", task.Exception);
+                        connection.ConnectionControl.End(ProduceEndType.SocketDisconnect);
+                    }
+                    else if (task.IsCanceled)
+                    {
+                        connection.Log.LogError("ConnectionFilter.OnConnection Canceled");
+                        connection.ConnectionControl.End(ProduceEndType.SocketDisconnect);
+                    }
+                    else
+                    {
+                        connection.ApplyConnectionFilter();
+                    }
+                }, this);
             }
         }
 
