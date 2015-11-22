@@ -24,8 +24,9 @@ namespace Microsoft.AspNetCore.Server.Kestrel
             ThreadPool = context.ThreadPool;
             FrameFactory = context.FrameFactory;
             DateHeaderValueManager = context.DateHeaderValueManager;
-            ServerInformation = context.ServerInformation;
-            HttpComponentFactory = context.HttpComponentFactory;
+            ConnectionFilter = context.ConnectionFilter;
+            NoDelay = context.NoDelay;
+            ReuseStreams = context.ReuseStreams;
         }
 
         public IApplicationLifetime AppLifetime { get; set; }
@@ -38,8 +39,10 @@ namespace Microsoft.AspNetCore.Server.Kestrel
 
         public DateHeaderValueManager DateHeaderValueManager { get; set; }
 
-        public IKestrelServerInformation ServerInformation { get; set; }
+        public IConnectionFilter ConnectionFilter { get; set; }
 
-        internal IHttpComponentFactory HttpComponentFactory { get; set; }
+        public bool NoDelay { get; set; }
+
+        public bool ReuseStreams { get; set; }
     }
 }

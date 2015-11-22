@@ -52,9 +52,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Http
                         await SocketInput;
                     }
 
-                    InitializeHeaders();
-
-                    while (!_requestProcessingStopping && !TakeMessageHeaders(SocketInput, FrameRequestHeaders))
+                    while (!_requestProcessingStopping && !TakeMessageHeaders(SocketInput, _requestHeaders))
                     {
                         if (SocketInput.RemoteIntakeFin)
                         {
@@ -65,10 +63,20 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Http
 
                     if (!_requestProcessingStopping)
                     {
-                        var messageBody = MessageBody.For(HttpVersion, FrameRequestHeaders, this);
+                        var messageBody = MessageBody.For(HttpVersion, _requestHeaders, this);
                         _keepAlive = messageBody.RequestKeepAlive;
 
-                        InitializeStreams(messageBody);
+                        // _duplexStream may be null if flag switched while running
+                        if (!ReuseStreams || _duplexStream == null)
+                        {
+                            _requestBody = new FrameRequestStream();
+                            _responseBody = new FrameResponseStream(this);
+                            _duplexStream = new FrameDuplexStream(_requestBody, _responseBody);
+                        }
+
+                        RequestBody = _requestBody.StartAcceptingReads(messageBody);
+                        ResponseBody = _responseBody.StartAcceptingWrites();
+                        DuplexStream = _duplexStream;
 
                         _abortedCts = null;
                         _manuallySetRequestAbortToken = null;
@@ -93,7 +101,8 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Http
                                 await FireOnStarting();
                             }
 
-                            PauseStreams();
+                            _requestBody.PauseAcceptingReads();
+                            _responseBody.PauseAcceptingWrites();
 
                             if (_onCompleted != null)
                             {
@@ -105,23 +114,23 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Http
                             // If _requestAbort is set, the connection has already been closed.
                             if (Volatile.Read(ref _requestAborted) == 0)
                             {
-                                ResumeStreams();
-
+                                _responseBody.ResumeAcceptingWrites();
                                 await ProduceEnd();
 
                                 if (_keepAlive)
                                 {
+                                    _requestBody.ResumeAcceptingReads();
                                     // Finish reading the request body in case the app did not.
                                     await messageBody.Consume();
                                 }
                             }
 
-                            StopStreams();
+                            _requestBody.StopAcceptingReads();
+                            _responseBody.StopAcceptingWrites();
                         }
 
                         if (!_keepAlive)
                         {
-                            ResetComponents(poolingPermitted: true);
                             return;
                         }
                     }
@@ -131,15 +140,12 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Http
             }
             catch (Exception ex)
             {
-                // Error occurred, do not return components to pool
-                _poolingPermitted = false;
                 Log.LogWarning(0, ex, "Connection processing ended abnormally");
             }
             finally
             {
                 try
                 {
-                    ResetComponents(poolingPermitted: _poolingPermitted);
                     _abortedCts = null;
 
                     // If _requestAborted is set, the connection has already been closed.
