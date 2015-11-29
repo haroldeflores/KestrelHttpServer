@@ -36,9 +36,9 @@ namespace Microsoft.AspNet.Server.Kestrel.Https
             _previous = previous;
         }
 
-        public async Task OnConnectionAsync(ConnectionFilterContext context)
+        public async Task OnConnection(ConnectionFilterContext context)
         {
-            await _previous.OnConnectionAsync(context);
+            await _previous.OnConnection(context);
 
             if (string.Equals(context.Address.Scheme, "https", StringComparison.OrdinalIgnoreCase))
             {

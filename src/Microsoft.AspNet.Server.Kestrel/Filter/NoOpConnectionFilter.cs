@@ -9,7 +9,7 @@ namespace Microsoft.AspNet.Server.Kestrel.Filter
 {
     public class NoOpConnectionFilter : IConnectionFilter
     {
-        public Task OnConnectionAsync(ConnectionFilterContext context)
+        public Task OnConnection(ConnectionFilterContext context)
         {
             return TaskUtilities.CompletedTask;
         }

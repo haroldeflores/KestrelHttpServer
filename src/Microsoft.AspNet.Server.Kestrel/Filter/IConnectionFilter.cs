@@ -7,6 +7,6 @@ namespace Microsoft.AspNet.Server.Kestrel.Filter
 {
     public interface IConnectionFilter
     {
-        Task OnConnectionAsync(ConnectionFilterContext context);
+        Task OnConnection(ConnectionFilterContext context);
     }
 }

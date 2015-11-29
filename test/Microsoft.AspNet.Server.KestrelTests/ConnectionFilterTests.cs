@@ -118,7 +118,7 @@ namespace Microsoft.AspNet.Server.KestrelTests
 
             private RewritingStream _rewritingStream;
 
-            public Task OnConnectionAsync(ConnectionFilterContext context)
+            public Task OnConnection(ConnectionFilterContext context)
             {
                 _rewritingStream = new RewritingStream(context.Connection);
                 context.Connection = _rewritingStream;
@@ -130,7 +130,7 @@ namespace Microsoft.AspNet.Server.KestrelTests
 
         private class AsyncConnectionFilter : IConnectionFilter
         {
-            public async Task OnConnectionAsync(ConnectionFilterContext context)
+            public async Task OnConnection(ConnectionFilterContext context)
             {
                 var oldConnection = context.Connection;
 
@@ -144,7 +144,7 @@ namespace Microsoft.AspNet.Server.KestrelTests
 
         private class ThrowingConnectionFilter : IConnectionFilter
         {
-            public Task OnConnectionAsync(ConnectionFilterContext context)
+            public Task OnConnection(ConnectionFilterContext context)
             {
                 throw new Exception();
             }

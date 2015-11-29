@@ -27,9 +27,9 @@ namespace Microsoft.AspNet.Server.Kestrel.Filter
             _previous = previous;
         }
 
-        public async Task OnConnectionAsync(ConnectionFilterContext context)
+        public async Task OnConnection(ConnectionFilterContext context)
         {
-            await _previous.OnConnectionAsync(context);
+            await _previous.OnConnection(context);
 
             context.Connection = new LoggingStream(context.Connection, _logger);
         }
