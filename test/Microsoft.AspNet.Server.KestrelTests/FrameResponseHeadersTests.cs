@@ -3,7 +3,6 @@
 
 using System;
 using System.Collections.Generic;
-using Microsoft.AspNet.Server.Kestrel;
 using Microsoft.AspNet.Server.Kestrel.Http;
 using Microsoft.Extensions.Primitives;
 using Xunit;
@@ -15,12 +14,7 @@ namespace Microsoft.AspNet.Server.KestrelTests
         [Fact]
         public void InitialDictionaryContainsServerAndDate()
         {
-            var connectionContext = new ConnectionContext
-            {
-                DateHeaderValueManager = new DateHeaderValueManager(),
-                ServerAddress = ServerAddress.FromUrl("http://localhost:5000")
-            };
-            var frame = new Frame(connectionContext);
+            var frame = new Frame(new ConnectionContext { DateHeaderValueManager = new DateHeaderValueManager() });
             IDictionary<string, StringValues> headers = frame.ResponseHeaders;
 
             Assert.Equal(2, headers.Count);
@@ -43,12 +37,7 @@ namespace Microsoft.AspNet.Server.KestrelTests
         [Fact]
         public void InitialEntriesCanBeCleared()
         {
-            var connectionContext = new ConnectionContext
-            {
-                DateHeaderValueManager = new DateHeaderValueManager(),
-                ServerAddress = ServerAddress.FromUrl("http://localhost:5000")
-            };
-            var frame = new Frame(connectionContext);
+            var frame = new Frame(new ConnectionContext { DateHeaderValueManager = new DateHeaderValueManager() });
             
             Assert.True(frame.ResponseHeaders.Count > 0);
 
