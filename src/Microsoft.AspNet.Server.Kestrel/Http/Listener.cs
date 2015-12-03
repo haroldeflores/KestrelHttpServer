@@ -23,10 +23,12 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
 
         public Task StartAsync(
             ServerAddress address,
-            KestrelThread thread)
+            KestrelThread thread,
+            RequestDelegate application)
         {
             ServerAddress = address;
             Thread = thread;
+            Application = application;
 
             var tcs = new TaskCompletionSource<int>(this);
 

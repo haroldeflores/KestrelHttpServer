@@ -11,6 +11,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.AspNet.Http;
 using Microsoft.AspNet.Http.Features;
+using Microsoft.AspNet.Server.Kestrel.Filter;
 using Microsoft.AspNet.Server.Kestrel.Infrastructure;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Primitives;
@@ -19,7 +20,7 @@ using Microsoft.Extensions.Primitives;
 
 namespace Microsoft.AspNet.Server.Kestrel.Http
 {
-    public abstract partial class Frame : FrameContext, IFrameControl
+    public partial class Frame : FrameContext, IFrameControl
     {
         private static readonly Encoding _ascii = Encoding.ASCII;
         private static readonly ArraySegment<byte> _endChunkBytes = CreateAsciiByteArraySegment("\r\n");
@@ -41,7 +42,7 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
 
         private readonly object _onStartingSync = new Object();
         private readonly object _onCompletedSync = new Object();
-        protected readonly FrameRequestHeaders _requestHeaders = new FrameRequestHeaders();
+        private readonly FrameRequestHeaders _requestHeaders = new FrameRequestHeaders();
         private readonly FrameResponseHeaders _responseHeaders = new FrameResponseHeaders();
 
         private List<KeyValuePair<Func<object, Task>, object>> _onStarting;
@@ -50,26 +51,24 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
 
         private bool _requestProcessingStarted;
         private Task _requestProcessingTask;
-        protected volatile bool _requestProcessingStopping; // volatile, see: https://msdn.microsoft.com/en-us/library/x13ttww7.aspx
-        protected volatile bool _requestAborted;
-        protected CancellationTokenSource _abortedCts;
-        protected CancellationToken? _manuallySetRequestAbortToken;
+        private volatile bool _requestProcessingStopping; // volatile, see: https://msdn.microsoft.com/en-us/library/x13ttww7.aspx
+        private volatile bool _requestAborted;
+        private CancellationTokenSource _abortedCts;
+        private CancellationToken? _manuallySetRequestAbortToken;
 
-        internal FrameRequestStream _requestBody;
-        internal FrameResponseStream _responseBody;
+        private FrameRequestStream _requestBody;
+        private FrameResponseStream _responseBody;
 
-        protected bool _responseStarted;
-        protected bool _keepAlive;
+        private bool _responseStarted;
+        private bool _keepAlive;
         private bool _autoChunk;
-        protected Exception _applicationException;
+        private Exception _applicationException;
 
         private HttpVersionType _httpVersion;
 
         private readonly IPEndPoint _localEndPoint;
         private readonly IPEndPoint _remoteEndPoint;
         private readonly Action<IFeatureCollection> _prepareRequest;
-
-        private readonly string _pathBase;
 
         public Frame(ConnectionContext context)
             : this(context, remoteEndPoint: null, localEndPoint: null, prepareRequest: null)
@@ -85,7 +84,6 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
             _remoteEndPoint = remoteEndPoint;
             _localEndPoint = localEndPoint;
             _prepareRequest = prepareRequest;
-            _pathBase = context.ServerAddress.PathBase;
 
             FrameControl = this;
             Reset();
@@ -94,7 +92,6 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
         public string Scheme { get; set; }
         public string Method { get; set; }
         public string RequestUri { get; set; }
-        public string PathBase { get; set; }
         public string Path { get; set; }
         public string QueryString { get; set; }
         public string HttpVersion
@@ -201,7 +198,6 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
             Scheme = null;
             Method = null;
             RequestUri = null;
-            PathBase = null;
             Path = null;
             QueryString = null;
             _httpVersion = HttpVersionType.Unknown;
@@ -306,7 +302,119 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
         /// The resulting Task from this loop is preserved in a field which is used when the server needs
         /// to drain and close all currently active connections.
         /// </summary>
-        public abstract Task RequestProcessingAsync();
+        public async Task RequestProcessingAsync()
+        {
+            try
+            {
+                var terminated = false;
+                while (!terminated && !_requestProcessingStopping)
+                {
+                    while (!terminated && !_requestProcessingStopping && !TakeStartLine(SocketInput))
+                    {
+                        terminated = SocketInput.RemoteIntakeFin;
+                        if (!terminated)
+                        {
+                            await SocketInput;
+                        }
+                    }
+
+                    while (!terminated && !_requestProcessingStopping && !TakeMessageHeaders(SocketInput, _requestHeaders))
+                    {
+                        terminated = SocketInput.RemoteIntakeFin;
+                        if (!terminated)
+                        {
+                            await SocketInput;
+                        }
+                    }
+
+                    if (!terminated && !_requestProcessingStopping)
+                    {
+                        var messageBody = MessageBody.For(HttpVersion, _requestHeaders, this);
+                        _keepAlive = messageBody.RequestKeepAlive;
+                        _requestBody = new FrameRequestStream(messageBody);
+                        RequestBody = _requestBody;
+                        _responseBody = new FrameResponseStream(this);
+                        ResponseBody = _responseBody;
+                        DuplexStream = new FrameDuplexStream(RequestBody, ResponseBody);
+
+                        _abortedCts = null;
+                        _manuallySetRequestAbortToken = null;
+
+                        var httpContext = HttpContextFactory.Create(this);
+                        try
+                        {
+                            await Application.Invoke(httpContext).ConfigureAwait(false);
+                        }
+                        catch (Exception ex)
+                        {
+                            ReportApplicationError(ex);
+                        }
+                        finally
+                        {
+                            // Trigger OnStarting if it hasn't been called yet and the app hasn't
+                            // already failed. If an OnStarting callback throws we can go through
+                            // our normal error handling in ProduceEnd.
+                            // https://github.com/aspnet/KestrelHttpServer/issues/43
+                            if (!_responseStarted && _applicationException == null)
+                            {
+                                await FireOnStarting();
+                            }
+
+                            await FireOnCompleted();
+
+                            HttpContextFactory.Dispose(httpContext);
+
+                            // If _requestAbort is set, the connection has already been closed.
+                            if (!_requestAborted)
+                            {
+                                await ProduceEnd();
+
+                                if (_keepAlive)
+                                {
+                                    // Finish reading the request body in case the app did not.
+                                    await messageBody.Consume();
+                                }
+                            }
+
+                            _requestBody.StopAcceptingReads();
+                            _responseBody.StopAcceptingWrites();
+                        }
+
+                        terminated = !_keepAlive;
+                    }
+
+                    Reset();
+                }
+            }
+            catch (Exception ex)
+            {
+                Log.LogWarning("Connection processing ended abnormally", ex);
+            }
+            finally
+            {
+                try
+                {
+                    _abortedCts = null;
+
+                    // If _requestAborted is set, the connection has already been closed.
+                    if (!_requestAborted)
+                    {
+                        // Inform client no more data will ever arrive
+                        ConnectionControl.End(ProduceEndType.SocketShutdownSend);
+
+                        // Wait for client to either disconnect or send unexpected data
+                        await SocketInput;
+
+                        // Dispose socket
+                        ConnectionControl.End(ProduceEndType.SocketDisconnect);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Log.LogWarning("Connection shutdown abnormally", ex);
+                }
+            }
+        }
 
         public void OnStarting(Func<object, Task> callback, object state)
         {
@@ -332,7 +440,7 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
             }
         }
 
-        protected async Task FireOnStarting()
+        private async Task FireOnStarting()
         {
             List<KeyValuePair<Func<object, Task>, object>> onStarting = null;
             lock (_onStartingSync)
@@ -356,7 +464,7 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
             }
         }
 
-        protected async Task FireOnCompleted()
+        private async Task FireOnCompleted()
         {
             List<KeyValuePair<Func<object, Task>, object>> onCompleted = null;
             lock (_onCompletedSync)
@@ -521,7 +629,7 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
             return CreateResponseHeader(statusBytes, appCompleted, immediate);
         }
 
-        protected async Task ProduceEnd()
+        private async Task ProduceEnd()
         {
             if (_applicationException != null)
             {
@@ -628,7 +736,7 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
             }
         }
 
-        protected bool TakeStartLine(SocketInput input)
+        private bool TakeStartLine(SocketInput input)
         {
             var scan = input.ConsumingStart();
             var consumed = scan;
@@ -701,49 +809,13 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
                 RequestUri = requestUrlPath;
                 QueryString = queryString;
                 HttpVersion = httpVersion;
-
-                bool caseMatches;
-
-                if (!string.IsNullOrEmpty(_pathBase) &&
-                    (requestUrlPath.Length == _pathBase.Length || (requestUrlPath.Length > _pathBase.Length && requestUrlPath[_pathBase.Length] == '/')) &&
-                    RequestUrlStartsWithPathBase(requestUrlPath, out caseMatches))
-                {
-                    PathBase = caseMatches ? _pathBase : requestUrlPath.Substring(0, _pathBase.Length);
-                    Path = requestUrlPath.Substring(_pathBase.Length);
-                }
-                else
-                {
-                    Path = requestUrlPath;
-                }
-
+                Path = RequestUri;
                 return true;
             }
             finally
             {
                 input.ConsumingComplete(consumed, scan);
             }
-        }
-
-        private bool RequestUrlStartsWithPathBase(string requestUrl, out bool caseMatches)
-        {
-            caseMatches = true;
-
-            for (var i = 0; i < _pathBase.Length; i++)
-            {
-                if (requestUrl[i] != _pathBase[i])
-                {
-                    if (char.ToLowerInvariant(requestUrl[i]) == char.ToLowerInvariant(_pathBase[i]))
-                    {
-                        caseMatches = false;
-                    }
-                    else
-                    {
-                        return false;
-                    }
-                }
-            }
-
-            return true;
         }
 
         public static bool TakeMessageHeaders(SocketInput input, FrameRequestHeaders requestHeaders)
@@ -865,16 +937,9 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
                    statusCode != 304;
         }
 
-        protected void ReportApplicationError(Exception ex)
+        private void ReportApplicationError(Exception ex)
         {
-            if (_applicationException == null)
-            {
-                _applicationException = ex;
-            }
-            else
-            {
-                _applicationException = new AggregateException(_applicationException, ex);
-            }
+            _applicationException = ex;
             Log.ApplicationError(ex);
         }
 

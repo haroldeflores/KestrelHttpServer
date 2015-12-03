@@ -11,7 +11,7 @@ namespace Microsoft.AspNet.Server.Kestrel
     public class ServerAddress
     {
         public string Host { get; private set; }
-        public string PathBase { get; private set; }
+        public string Path { get; private set; }
         public int Port { get; private set; }
         public string Scheme { get; private set; }
 
@@ -35,7 +35,7 @@ namespace Microsoft.AspNet.Server.Kestrel
 
         public override string ToString()
         {
-            return Scheme.ToLowerInvariant() + "://" + Host.ToLowerInvariant() + ":" + Port.ToString(CultureInfo.InvariantCulture) + PathBase.ToLowerInvariant();
+            return Scheme.ToLowerInvariant() + "://" + Host.ToLowerInvariant() + ":" + Port.ToString(CultureInfo.InvariantCulture) + Path.ToLowerInvariant();
         }
 
         public override int GetHashCode()
@@ -53,7 +53,7 @@ namespace Microsoft.AspNet.Server.Kestrel
             return string.Equals(Scheme, other.Scheme, StringComparison.OrdinalIgnoreCase)
                 && string.Equals(Host, other.Host, StringComparison.OrdinalIgnoreCase)
                 && Port == other.Port
-                && string.Equals(PathBase, other.PathBase, StringComparison.OrdinalIgnoreCase);
+                && string.Equals(Path, other.Path, StringComparison.OrdinalIgnoreCase);
         }
 
         public static ServerAddress FromUrl(string url)
@@ -71,7 +71,7 @@ namespace Microsoft.AspNet.Server.Kestrel
                         Scheme = "http",
                         Host = "+",
                         Port = port,
-                        PathBase = "/"
+                        Path = "/"
                     };
                 }
                 return null;
@@ -137,15 +137,7 @@ namespace Microsoft.AspNet.Server.Kestrel
                 serverAddress.Host = url.Substring(schemeDelimiterEnd, pathDelimiterStart - schemeDelimiterEnd);
             }
 
-            // Path should not end with a / since it will be used as PathBase later
-            if (url[url.Length - 1] == '/')
-            {
-                serverAddress.PathBase = url.Substring(pathDelimiterEnd, url.Length - pathDelimiterEnd - 1);
-            }
-            else
-            {
-                serverAddress.PathBase = url.Substring(pathDelimiterEnd);
-            }
+            serverAddress.Path = url.Substring(pathDelimiterEnd);
 
             return serverAddress;
         }

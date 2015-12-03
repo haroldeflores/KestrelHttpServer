@@ -22,6 +22,8 @@ namespace SampleApp
             //ksi.ThreadCount = 4;
             ksi.NoDelay = true;
 
+            loggerFactory.MinimumLevel = LogLevel.Debug;
+
             loggerFactory.AddConsole(LogLevel.Debug);
 
             var testCertPath = Path.Combine(
@@ -46,10 +48,6 @@ namespace SampleApp
                     context.Request.PathBase,
                     context.Request.Path,
                     context.Request.QueryString);
-                Console.WriteLine($"Method: {context.Request.Method}");
-                Console.WriteLine($"PathBase: {context.Request.PathBase}");
-                Console.WriteLine($"Path: {context.Request.Path}");
-                Console.WriteLine($"QueryString: {context.Request.QueryString}");
 
                 var connectionFeature = context.Connection;
                 Console.WriteLine($"Peer: {connectionFeature.RemoteIpAddress?.ToString()} {connectionFeature.RemotePort}");

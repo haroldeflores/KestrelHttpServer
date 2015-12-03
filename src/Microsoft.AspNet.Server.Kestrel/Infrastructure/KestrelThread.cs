@@ -18,7 +18,7 @@ namespace Microsoft.AspNet.Server.Kestrel
     /// </summary>
     public class KestrelThread
     {
-        private static Action<object, object> _threadCallbackAdapter = (callback, state) => ((Action<KestrelThread>)callback).Invoke((KestrelThread)state);
+        private static Action<object, object> _objectCallbackAdapter = (callback, state) => ((Action<object>)callback).Invoke(state);
         private KestrelEngine _engine;
         private readonly IApplicationLifetime _appLifetime;
         private Thread _thread;
@@ -64,15 +64,15 @@ namespace Microsoft.AspNet.Server.Kestrel
                 return;
             }
 
-            Post(t => t.OnStop());
+            Post(OnStop, null);
             if (!_thread.Join((int)timeout.TotalMilliseconds))
             {
                 try
                 {
-                    Post(t => t.OnStopRude());
+                    Post(OnStopRude, null);
                     if (!_thread.Join((int)timeout.TotalMilliseconds))
                     {
-                        Post(t => t.OnStopImmediate());
+                        Post(OnStopImmediate, null);
                         if (!_thread.Join((int)timeout.TotalMilliseconds))
                         {
 #if NET451
@@ -100,12 +100,12 @@ namespace Microsoft.AspNet.Server.Kestrel
             }
         }
 
-        private void OnStop()
+        private void OnStop(object obj)
         {
             _post.Unreference();
         }
 
-        private void OnStopRude()
+        private void OnStopRude(object obj)
         {
             _engine.Libuv.walk(
                 _loop,
@@ -120,17 +120,17 @@ namespace Microsoft.AspNet.Server.Kestrel
                 IntPtr.Zero);
         }
 
-        private void OnStopImmediate()
+        private void OnStopImmediate(object obj)
         {
             _stopImmediate = true;
             _loop.Stop();
         }
 
-        private void Post(Action<KestrelThread> callback)
+        public void Post(Action<object> callback, object state)
         {
             lock (_workSync)
             {
-                _workAdding.Enqueue(new Work { CallbackAdapter = _threadCallbackAdapter, Callback = callback, State = this });
+                _workAdding.Enqueue(new Work { CallbackAdapter = _objectCallbackAdapter, Callback = callback, State = state });
             }
             _post.Send();
         }
@@ -147,6 +147,23 @@ namespace Microsoft.AspNet.Server.Kestrel
                 });
             }
             _post.Send();
+        }
+
+        public Task PostAsync(Action<object> callback, object state)
+        {
+            var tcs = new TaskCompletionSource<int>();
+            lock (_workSync)
+            {
+                _workAdding.Enqueue(new Work
+                {
+                    CallbackAdapter = _objectCallbackAdapter,
+                    Callback = callback,
+                    State = state,
+                    Completion = tcs
+                });
+            }
+            _post.Send();
+            return tcs.Task;
         }
 
         public Task PostAsync<T>(Action<T> callback, T state)
@@ -166,7 +183,7 @@ namespace Microsoft.AspNet.Server.Kestrel
             return tcs.Task;
         }
 
-        public void Send<T>(Action<T> callback, T state)
+        public void Send(Action<object> callback, object state)
         {
             if (_loop.ThreadId == Thread.CurrentThread.ManagedThreadId)
             {
@@ -278,12 +295,7 @@ namespace Microsoft.AspNet.Server.Kestrel
                 {
                     if (work.Completion != null)
                     {
-                        ThreadPool.QueueUserWorkItem(
-                            tcs =>
-                            {
-                                ((TaskCompletionSource<int>)tcs).SetException(ex);
-                            }, 
-                            work.Completion);
+                        ThreadPool.QueueUserWorkItem(_ => work.Completion.SetException(ex), null);
                     }
                     else
                     {
