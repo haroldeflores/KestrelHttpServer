@@ -40,27 +40,28 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
         {
             try
             {
-                while (!_requestProcessingStopping)
+                var terminated = false;
+                while (!terminated && !_requestProcessingStopping)
                 {
-                    while (!_requestProcessingStopping && !TakeStartLine(SocketInput))
+                    while (!terminated && !_requestProcessingStopping && !TakeStartLine(SocketInput))
                     {
-                        if (SocketInput.RemoteIntakeFin)
+                        terminated = SocketInput.RemoteIntakeFin;
+                        if (!terminated)
                         {
-                            return;
+                            await SocketInput;
                         }
-                        await SocketInput;
                     }
 
-                    while (!_requestProcessingStopping && !TakeMessageHeaders(SocketInput, _requestHeaders))
+                    while (!terminated && !_requestProcessingStopping && !TakeMessageHeaders(SocketInput, _requestHeaders))
                     {
-                        if (SocketInput.RemoteIntakeFin)
+                        terminated = SocketInput.RemoteIntakeFin;
+                        if (!terminated)
                         {
-                            return;
+                            await SocketInput;
                         }
-                        await SocketInput;
                     }
 
-                    if (!_requestProcessingStopping)
+                    if (!terminated && !_requestProcessingStopping)
                     {
                         var messageBody = MessageBody.For(HttpVersion, _requestHeaders, this);
                         _keepAlive = messageBody.RequestKeepAlive;
@@ -88,15 +89,12 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
                             // already failed. If an OnStarting callback throws we can go through
                             // our normal error handling in ProduceEnd.
                             // https://github.com/aspnet/KestrelHttpServer/issues/43
-                            if (!_responseStarted && _applicationException == null && _onStarting != null)
+                            if (!_responseStarted && _applicationException == null)
                             {
                                 await FireOnStarting();
                             }
 
-                            if (_onCompleted != null)
-                            {
-                                await FireOnCompleted();
-                            }
+                            await FireOnCompleted();
 
                             _application.DisposeContext(context, _applicationException);
 
@@ -116,10 +114,7 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
                             _responseBody.StopAcceptingWrites();
                         }
 
-                        if (!_keepAlive)
-                        {
-                            return;
-                        }
+                        terminated = !_keepAlive;
                     }
 
                     Reset();
