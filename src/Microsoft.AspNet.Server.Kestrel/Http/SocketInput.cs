@@ -16,7 +16,6 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
         private static readonly Action _awaitableIsNotCompleted = () => { };
 
         private readonly MemoryPool2 _memory;
-        private readonly IThreadPool _threadPool;
         private readonly ManualResetEventSlim _manualResetEvent = new ManualResetEventSlim(false);
 
         private Action _awaitableState;
@@ -27,10 +26,9 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
         private MemoryPoolBlock2 _pinned;
         private readonly object _sync = new Object();
 
-        public SocketInput(MemoryPool2 memory, IThreadPool threadPool)
+        public SocketInput(MemoryPool2 memory)
         {
             _memory = memory;
-            _threadPool = threadPool;
             _awaitableState = _awaitableIsNotCompleted;
         }
 
@@ -130,7 +128,7 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
             if (awaitableState != _awaitableIsCompleted &&
                 awaitableState != _awaitableIsNotCompleted)
             {
-                _threadPool.Run(awaitableState);
+                ThreadPool.QueueUserWorkItem((o) => ((Action)o)(), awaitableState);
             }
         }
 
@@ -190,7 +188,7 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
             if (awaitableState != _awaitableIsCompleted &&
                 awaitableState != _awaitableIsNotCompleted)
             {
-                _threadPool.Run(awaitableState);
+                Task.Run(awaitableState);
             }
         }
 
@@ -212,7 +210,7 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
             }
             else if (awaitableState == _awaitableIsCompleted)
             {
-                _threadPool.Run(continuation);
+                ThreadPool.QueueUserWorkItem((o) => ((Action)o)(), continuation);
             }
             else
             {

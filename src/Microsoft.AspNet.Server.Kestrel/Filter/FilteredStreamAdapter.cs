@@ -19,10 +19,9 @@ namespace Microsoft.AspNet.Server.Kestrel.Filter
         public FilteredStreamAdapter(
             Stream filteredStream,
             MemoryPool2 memory,
-            IKestrelTrace logger,
-            IThreadPool threadPool)
+            IKestrelTrace logger)
         {
-            SocketInput = new SocketInput(memory, threadPool);
+            SocketInput = new SocketInput(memory);
             SocketOutput = new StreamSocketOutput(filteredStream, memory);
 
             _log = logger;
