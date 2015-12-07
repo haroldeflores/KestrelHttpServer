@@ -11,7 +11,8 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
     class FrameResponseStream : Stream
     {
         private readonly FrameContext _context;
-        private StreamState _state;
+        private bool _stopped;
+        private bool _aborted;
 
         public FrameResponseStream(FrameContext context)
         {
@@ -36,14 +37,28 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
 
         public override void Flush()
         {
-            ValidateState();
+            if (_stopped)
+            {
+                throw new ObjectDisposedException(nameof(FrameResponseStream));
+            }
+            if (_aborted)
+            {
+                throw new IOException("The request has been aborted.");
+            }
 
             _context.FrameControl.Flush();
         }
 
         public override Task FlushAsync(CancellationToken cancellationToken)
         {
-            ValidateState();
+            if (_stopped)
+            {
+                throw new ObjectDisposedException(nameof(FrameResponseStream));
+            }
+            if (_aborted)
+            {
+                throw new IOException("The request has been aborted.");
+            }
 
             return _context.FrameControl.FlushAsync(cancellationToken);
         }
@@ -65,14 +80,28 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
 
         public override void Write(byte[] buffer, int offset, int count)
         {
-            ValidateState();
+            if (_stopped)
+            {
+                throw new ObjectDisposedException(nameof(FrameResponseStream));
+            }
+            if (_aborted)
+            {
+                throw new IOException("The request has been aborted.");
+            }
 
             _context.FrameControl.Write(new ArraySegment<byte>(buffer, offset, count));
         }
 
         public override Task WriteAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
         {
-            ValidateState();
+            if (_stopped)
+            {
+                throw new ObjectDisposedException(nameof(FrameResponseStream));
+            }
+            if (_aborted)
+            {
+                throw new IOException("The request has been aborted.");
+            }
 
             return _context.FrameControl.WriteAsync(new ArraySegment<byte>(buffer, offset, count), cancellationToken);
         }
@@ -81,37 +110,14 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
         {
             // Can't use dispose (or close) as can be disposed too early by user code
             // As exampled in EngineTests.ZeroContentLengthNotSetAutomaticallyForCertainStatusCodes
-            _state = StreamState.Disposed;
+            _stopped = true;
         }
 
         public void Abort()
         {
             // We don't want to throw an ODE until the app func actually completes.
             // If the request is aborted, we throw an IOException instead.
-            if (_state != StreamState.Disposed)
-            {
-                _state = StreamState.Aborted;
-            }
-        }
-
-        private void ValidateState()
-        {
-            switch (_state)
-            {
-                case StreamState.Open:
-                    return;
-                case StreamState.Disposed:
-                    throw new ObjectDisposedException(nameof(FrameResponseStream));
-                case StreamState.Aborted:
-                    throw new IOException("The request has been aborted.");
-            }
-        }
-
-        private enum StreamState
-        {
-            Open,
-            Disposed,
-            Aborted
+            _aborted = true;
         }
     }
 }
