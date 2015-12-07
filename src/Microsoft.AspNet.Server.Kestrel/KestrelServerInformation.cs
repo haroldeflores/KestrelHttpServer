@@ -11,10 +11,10 @@ namespace Microsoft.AspNet.Server.Kestrel
 {
     public class KestrelServerInformation : IKestrelServerInformation, IServerAddressesFeature
     {
-        public KestrelServerInformation(IConfiguration configuration)
+        public KestrelServerInformation(IConfiguration configuration, int threadCount)
         {
             Addresses = GetAddresses(configuration);
-            ThreadCount = GetThreadCount(configuration);
+            ThreadCount = threadCount;
             NoDelay = true;
         }
 
@@ -38,35 +38,6 @@ namespace Microsoft.AspNet.Server.Kestrel
             }
 
             return addresses;
-        }
-
-        private static int GetThreadCount(IConfiguration configuration)
-        {
-            var threadCountString = configuration["server.threadCount"];
-
-            int threadCount;
-            if (string.IsNullOrEmpty(threadCountString) || !int.TryParse(threadCountString, out threadCount))
-            {
-                // Actual core count would be a better number
-                // rather than logical cores which includes hyper-threaded cores.
-                // Divide by 2 for hyper-threading, and good defaults (still need threads to do webserving).
-                threadCount = Environment.ProcessorCount >> 1;
-
-                if (threadCount < 1)
-                {
-                    // Ensure shifted value is at least one
-                    return 1;
-                }
-
-                if (threadCount > 16)
-                {
-                    // Receive Side Scaling RSS Processor count currently maxes out at 16
-                    // would be better to check the NIC's current hardware queues; but xplat...
-                    return 16;
-                }
-            }
-
-            return threadCount;
         }
     }
 }
