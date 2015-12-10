@@ -931,9 +931,8 @@ namespace Microsoft.AspNet.Server.KestrelTests
             }
         }
 
-        [ConditionalTheory]
+        [Theory]
         [MemberData(nameof(ConnectionFilterData))]
-        [FrameworkSkipCondition(RuntimeFrameworks.Mono, SkipReason = "Test hangs after execution on Mono.")]
         public async Task RequestsCanBeAbortedMidRead(ServiceContext testContext)
         {
             var readTcs = new TaskCompletionSource<object>();
@@ -1004,9 +1003,8 @@ namespace Microsoft.AspNet.Server.KestrelTests
             Assert.Equal(2, abortedRequestId);
         }
 
-        [ConditionalTheory]
+        [Theory]
         [MemberData(nameof(ConnectionFilterData))]
-        [FrameworkSkipCondition(RuntimeFrameworks.Mono, SkipReason = "Test hangs after execution on Mono.")]
         public async Task FailedWritesResultInAbortedRequest(ServiceContext testContext)
         {
             var writeTcs = new TaskCompletionSource<object>();

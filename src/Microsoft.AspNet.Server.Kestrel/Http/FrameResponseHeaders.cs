@@ -39,13 +39,10 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
                 {
                     foreach (var value in kv.Value)
                     {
-                        if (value != null)
-                        {
-                            output.CopyFrom(_CrLf, 0, 2);
-                            output.CopyFromAscii(kv.Key);
-                            output.CopyFrom(_colonSpace, 0, 2);
-                            output.CopyFromAscii(value);
-                        }
+                        output.CopyFrom(_CrLf, 0, 2);
+                        output.CopyFromAscii(kv.Key);
+                        output.CopyFrom(_colonSpace, 0, 2);
+                        output.CopyFromAscii(value);
                     }
                 }
             }

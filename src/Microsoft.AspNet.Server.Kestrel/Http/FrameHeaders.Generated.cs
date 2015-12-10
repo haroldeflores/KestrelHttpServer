@@ -7828,11 +7828,8 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
                 { 
                     foreach(var value in _CacheControl)
                     {
-                        if (value != null)
-                        {
-                            output.CopyFrom(_headerBytes, 0, 17);
-                            output.CopyFromAscii(value);
-                        }
+                        output.CopyFrom(_headerBytes, 0, 17);
+                        output.CopyFromAscii(value);
                     }
                 }
             
@@ -7844,11 +7841,8 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
                     } else 
                     foreach(var value in _Connection)
                     {
-                        if (value != null)
-                        {
-                            output.CopyFrom(_headerBytes, 17, 14);
-                            output.CopyFromAscii(value);
-                        }
+                        output.CopyFrom(_headerBytes, 17, 14);
+                        output.CopyFromAscii(value);
                     }
                 }
             
@@ -7860,11 +7854,8 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
                     } else 
                     foreach(var value in _Date)
                     {
-                        if (value != null)
-                        {
-                            output.CopyFrom(_headerBytes, 31, 8);
-                            output.CopyFromAscii(value);
-                        }
+                        output.CopyFrom(_headerBytes, 31, 8);
+                        output.CopyFromAscii(value);
                     }
                 }
             
@@ -7872,11 +7863,8 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
                 { 
                     foreach(var value in _KeepAlive)
                     {
-                        if (value != null)
-                        {
-                            output.CopyFrom(_headerBytes, 39, 14);
-                            output.CopyFromAscii(value);
-                        }
+                        output.CopyFrom(_headerBytes, 39, 14);
+                        output.CopyFromAscii(value);
                     }
                 }
             
@@ -7884,11 +7872,8 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
                 { 
                     foreach(var value in _Pragma)
                     {
-                        if (value != null)
-                        {
-                            output.CopyFrom(_headerBytes, 53, 10);
-                            output.CopyFromAscii(value);
-                        }
+                        output.CopyFrom(_headerBytes, 53, 10);
+                        output.CopyFromAscii(value);
                     }
                 }
             
@@ -7896,11 +7881,8 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
                 { 
                     foreach(var value in _Trailer)
                     {
-                        if (value != null)
-                        {
-                            output.CopyFrom(_headerBytes, 63, 11);
-                            output.CopyFromAscii(value);
-                        }
+                        output.CopyFrom(_headerBytes, 63, 11);
+                        output.CopyFromAscii(value);
                     }
                 }
             
@@ -7912,11 +7894,8 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
                     } else 
                     foreach(var value in _TransferEncoding)
                     {
-                        if (value != null)
-                        {
-                            output.CopyFrom(_headerBytes, 74, 21);
-                            output.CopyFromAscii(value);
-                        }
+                        output.CopyFrom(_headerBytes, 74, 21);
+                        output.CopyFromAscii(value);
                     }
                 }
             
@@ -7924,11 +7903,8 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
                 { 
                     foreach(var value in _Upgrade)
                     {
-                        if (value != null)
-                        {
-                            output.CopyFrom(_headerBytes, 95, 11);
-                            output.CopyFromAscii(value);
-                        }
+                        output.CopyFrom(_headerBytes, 95, 11);
+                        output.CopyFromAscii(value);
                     }
                 }
             
@@ -7936,11 +7912,8 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
                 { 
                     foreach(var value in _Via)
                     {
-                        if (value != null)
-                        {
-                            output.CopyFrom(_headerBytes, 106, 7);
-                            output.CopyFromAscii(value);
-                        }
+                        output.CopyFrom(_headerBytes, 106, 7);
+                        output.CopyFromAscii(value);
                     }
                 }
             
@@ -7948,11 +7921,8 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
                 { 
                     foreach(var value in _Warning)
                     {
-                        if (value != null)
-                        {
-                            output.CopyFrom(_headerBytes, 113, 11);
-                            output.CopyFromAscii(value);
-                        }
+                        output.CopyFrom(_headerBytes, 113, 11);
+                        output.CopyFromAscii(value);
                     }
                 }
             
@@ -7960,11 +7930,8 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
                 { 
                     foreach(var value in _Allow)
                     {
-                        if (value != null)
-                        {
-                            output.CopyFrom(_headerBytes, 124, 9);
-                            output.CopyFromAscii(value);
-                        }
+                        output.CopyFrom(_headerBytes, 124, 9);
+                        output.CopyFromAscii(value);
                     }
                 }
             
@@ -7976,11 +7943,8 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
                     } else 
                     foreach(var value in _ContentLength)
                     {
-                        if (value != null)
-                        {
-                            output.CopyFrom(_headerBytes, 133, 18);
-                            output.CopyFromAscii(value);
-                        }
+                        output.CopyFrom(_headerBytes, 133, 18);
+                        output.CopyFromAscii(value);
                     }
                 }
             
@@ -7988,11 +7952,8 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
                 { 
                     foreach(var value in _ContentType)
                     {
-                        if (value != null)
-                        {
-                            output.CopyFrom(_headerBytes, 151, 16);
-                            output.CopyFromAscii(value);
-                        }
+                        output.CopyFrom(_headerBytes, 151, 16);
+                        output.CopyFromAscii(value);
                     }
                 }
             
@@ -8000,11 +7961,8 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
                 { 
                     foreach(var value in _ContentEncoding)
                     {
-                        if (value != null)
-                        {
-                            output.CopyFrom(_headerBytes, 167, 20);
-                            output.CopyFromAscii(value);
-                        }
+                        output.CopyFrom(_headerBytes, 167, 20);
+                        output.CopyFromAscii(value);
                     }
                 }
             
@@ -8012,11 +7970,8 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
                 { 
                     foreach(var value in _ContentLanguage)
                     {
-                        if (value != null)
-                        {
-                            output.CopyFrom(_headerBytes, 187, 20);
-                            output.CopyFromAscii(value);
-                        }
+                        output.CopyFrom(_headerBytes, 187, 20);
+                        output.CopyFromAscii(value);
                     }
                 }
             
@@ -8024,11 +7979,8 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
                 { 
                     foreach(var value in _ContentLocation)
                     {
-                        if (value != null)
-                        {
-                            output.CopyFrom(_headerBytes, 207, 20);
-                            output.CopyFromAscii(value);
-                        }
+                        output.CopyFrom(_headerBytes, 207, 20);
+                        output.CopyFromAscii(value);
                     }
                 }
             
@@ -8036,11 +7988,8 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
                 { 
                     foreach(var value in _ContentMD5)
                     {
-                        if (value != null)
-                        {
-                            output.CopyFrom(_headerBytes, 227, 15);
-                            output.CopyFromAscii(value);
-                        }
+                        output.CopyFrom(_headerBytes, 227, 15);
+                        output.CopyFromAscii(value);
                     }
                 }
             
@@ -8048,11 +7997,8 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
                 { 
                     foreach(var value in _ContentRange)
                     {
-                        if (value != null)
-                        {
-                            output.CopyFrom(_headerBytes, 242, 17);
-                            output.CopyFromAscii(value);
-                        }
+                        output.CopyFrom(_headerBytes, 242, 17);
+                        output.CopyFromAscii(value);
                     }
                 }
             
@@ -8060,11 +8006,8 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
                 { 
                     foreach(var value in _Expires)
                     {
-                        if (value != null)
-                        {
-                            output.CopyFrom(_headerBytes, 259, 11);
-                            output.CopyFromAscii(value);
-                        }
+                        output.CopyFrom(_headerBytes, 259, 11);
+                        output.CopyFromAscii(value);
                     }
                 }
             
@@ -8072,11 +8015,8 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
                 { 
                     foreach(var value in _LastModified)
                     {
-                        if (value != null)
-                        {
-                            output.CopyFrom(_headerBytes, 270, 17);
-                            output.CopyFromAscii(value);
-                        }
+                        output.CopyFrom(_headerBytes, 270, 17);
+                        output.CopyFromAscii(value);
                     }
                 }
             
@@ -8084,11 +8024,8 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
                 { 
                     foreach(var value in _AcceptRanges)
                     {
-                        if (value != null)
-                        {
-                            output.CopyFrom(_headerBytes, 287, 17);
-                            output.CopyFromAscii(value);
-                        }
+                        output.CopyFrom(_headerBytes, 287, 17);
+                        output.CopyFromAscii(value);
                     }
                 }
             
@@ -8096,11 +8033,8 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
                 { 
                     foreach(var value in _Age)
                     {
-                        if (value != null)
-                        {
-                            output.CopyFrom(_headerBytes, 304, 7);
-                            output.CopyFromAscii(value);
-                        }
+                        output.CopyFrom(_headerBytes, 304, 7);
+                        output.CopyFromAscii(value);
                     }
                 }
             
@@ -8108,11 +8042,8 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
                 { 
                     foreach(var value in _ETag)
                     {
-                        if (value != null)
-                        {
-                            output.CopyFrom(_headerBytes, 311, 8);
-                            output.CopyFromAscii(value);
-                        }
+                        output.CopyFrom(_headerBytes, 311, 8);
+                        output.CopyFromAscii(value);
                     }
                 }
             
@@ -8120,11 +8051,8 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
                 { 
                     foreach(var value in _Location)
                     {
-                        if (value != null)
-                        {
-                            output.CopyFrom(_headerBytes, 319, 12);
-                            output.CopyFromAscii(value);
-                        }
+                        output.CopyFrom(_headerBytes, 319, 12);
+                        output.CopyFromAscii(value);
                     }
                 }
             
@@ -8132,11 +8060,8 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
                 { 
                     foreach(var value in _ProxyAutheticate)
                     {
-                        if (value != null)
-                        {
-                            output.CopyFrom(_headerBytes, 331, 21);
-                            output.CopyFromAscii(value);
-                        }
+                        output.CopyFrom(_headerBytes, 331, 21);
+                        output.CopyFromAscii(value);
                     }
                 }
             
@@ -8144,11 +8069,8 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
                 { 
                     foreach(var value in _RetryAfter)
                     {
-                        if (value != null)
-                        {
-                            output.CopyFrom(_headerBytes, 352, 15);
-                            output.CopyFromAscii(value);
-                        }
+                        output.CopyFrom(_headerBytes, 352, 15);
+                        output.CopyFromAscii(value);
                     }
                 }
             
@@ -8160,11 +8082,8 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
                     } else 
                     foreach(var value in _Server)
                     {
-                        if (value != null)
-                        {
-                            output.CopyFrom(_headerBytes, 367, 10);
-                            output.CopyFromAscii(value);
-                        }
+                        output.CopyFrom(_headerBytes, 367, 10);
+                        output.CopyFromAscii(value);
                     }
                 }
             
@@ -8172,11 +8091,8 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
                 { 
                     foreach(var value in _SetCookie)
                     {
-                        if (value != null)
-                        {
-                            output.CopyFrom(_headerBytes, 377, 14);
-                            output.CopyFromAscii(value);
-                        }
+                        output.CopyFrom(_headerBytes, 377, 14);
+                        output.CopyFromAscii(value);
                     }
                 }
             
@@ -8184,11 +8100,8 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
                 { 
                     foreach(var value in _Vary)
                     {
-                        if (value != null)
-                        {
-                            output.CopyFrom(_headerBytes, 391, 8);
-                            output.CopyFromAscii(value);
-                        }
+                        output.CopyFrom(_headerBytes, 391, 8);
+                        output.CopyFromAscii(value);
                     }
                 }
             
@@ -8196,11 +8109,8 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
                 { 
                     foreach(var value in _WWWAuthenticate)
                     {
-                        if (value != null)
-                        {
-                            output.CopyFrom(_headerBytes, 399, 20);
-                            output.CopyFromAscii(value);
-                        }
+                        output.CopyFrom(_headerBytes, 399, 20);
+                        output.CopyFromAscii(value);
                     }
                 }
             
