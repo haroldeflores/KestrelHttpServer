@@ -14,12 +14,9 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
 {
     public class SocketOutput : ISocketOutput
     {
-        public const int MaxPooledWriteReqs = 1024;
-
         private const int _maxPendingWrites = 3;
         private const int _maxBytesPreCompleted = 65536;
         private const int _initialTaskQueues = 64;
-        private const int _maxPooledWriteContexts = 32;
 
         private static WaitCallback _returnBlocks = (state) => ReturnBlocks((MemoryPoolBlock2)state);
 
@@ -45,13 +42,12 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
         // The number of write operations that have been scheduled so far
         // but have not completed.
         private int _writesPending = 0;
+
         private int _numBytesPreCompleted = 0;
         private Exception _lastWriteError;
         private WriteContext _nextWriteContext;
         private readonly Queue<TaskCompletionSource<object>> _tasksPending;
         private readonly Queue<TaskCompletionSource<object>> _tasksCompleted;
-        private readonly Queue<WriteContext> _writeContextPool;
-        private readonly Queue<UvWriteReq> _writeReqPool;
 
         public SocketOutput(
             KestrelThread thread,
@@ -60,8 +56,7 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
             Connection connection,
             long connectionId,
             IKestrelTrace log,
-            IThreadPool threadPool,
-            Queue<UvWriteReq> writeReqPool)
+            IThreadPool threadPool)
         {
             _thread = thread;
             _socket = socket;
@@ -71,8 +66,6 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
             _threadPool = threadPool;
             _tasksPending = new Queue<TaskCompletionSource<object>>(_initialTaskQueues);
             _tasksCompleted = new Queue<TaskCompletionSource<object>>(_initialTaskQueues);
-            _writeContextPool = new Queue<WriteContext>(_maxPooledWriteContexts);
-            _writeReqPool = writeReqPool;
 
             _head = memory.Lease();
             _tail = _head;
@@ -99,14 +92,7 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
             {
                 if (_nextWriteContext == null)
                 {
-                    if (_writeContextPool.Count > 0)
-                    {
-                        _nextWriteContext = _writeContextPool.Dequeue();
-                    }
-                    else
-                    {
-                        _nextWriteContext = new WriteContext(this);
-                    }
+                    _nextWriteContext = new WriteContext(this);
                 }
 
                 if (socketShutdownSend)
@@ -288,12 +274,9 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
         }
 
         // This is called on the libuv event loop
-        private void OnWriteCompleted(WriteContext writeContext)
+        private void OnWriteCompleted(int bytesWritten, int status, Exception error)
         {
-            var bytesWritten = writeContext.ByteCount;
-            var status = writeContext.WriteStatus;
-            var error = writeContext.WriteError;
-
+            _log.ConnectionWriteCallback(_connectionId, status);
 
             if (error != null)
             {
@@ -307,7 +290,6 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
 
             lock (_contextLock)
             {
-                PoolWriteContext(writeContext);
                 if (_nextWriteContext != null)
                 {
                     scheduleWrite = true;
@@ -350,11 +332,11 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
                 }
             }
 
-            _log.ConnectionWriteCallback(_connectionId, status);
-
             if (scheduleWrite)
             {
-                ScheduleWrite();
+                // ScheduleWrite();
+                // on right thread, fairness issues?
+                WriteAllPending();
             }
 
             _tasksCompleted.Clear();
@@ -382,16 +364,6 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
 
                 _head = null;
                 _tail = null;
-            }
-        }
-
-        private void PoolWriteContext(WriteContext writeContext)
-        {
-            // called inside _contextLock
-            if (_writeContextPool.Count < _maxPooledWriteContexts)
-            {
-                writeContext.Reset();
-                _writeContextPool.Enqueue(writeContext);
             }
         }
 
@@ -440,18 +412,19 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
         {
             private static WaitCallback _returnWrittenBlocks = (state) => ReturnWrittenBlocks((MemoryPoolBlock2)state);
 
-            private SocketOutput Self;
-            private UvWriteReq _writeReq;
             private MemoryPoolIterator2 _lockedStart;
             private MemoryPoolIterator2 _lockedEnd;
             private int _bufferCount;
+            private int _byteCount;
 
-            public int ByteCount;
+            public SocketOutput Self;
+
             public bool SocketShutdownSend;
             public bool SocketDisconnect;
 
             public int WriteStatus;
             public Exception WriteError;
+
             public int ShutdownSendStatus;
 
             public WriteContext(SocketOutput self)
@@ -466,40 +439,27 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
             {
                 LockWrite();
 
-                if (ByteCount == 0 || Self._socket.IsClosed)
+                if (_byteCount == 0 || Self._socket.IsClosed)
                 {
                     DoShutdownIfNeeded();
                     return;
                 }
 
-                // Sample values locally in case write completes inline
-                // to allow block to be Reset and still complete this function
-                var lockedEndBlock = _lockedEnd.Block;
-                var lockedEndIndex = _lockedEnd.Index;
+                var writeReq = new UvWriteReq(Self._log);
+                writeReq.Init(Self._thread.Loop);
 
-                if (Self._writeReqPool.Count > 0)
+                writeReq.Write(Self._socket, _lockedStart, _lockedEnd, _bufferCount, (_writeReq, status, error, state) =>
                 {
-                    _writeReq = Self._writeReqPool.Dequeue();
-                }
-                else
-                {
-                    _writeReq = new UvWriteReq(Self._log);
-                    _writeReq.Init(Self._thread.Loop);
-                }
-
-                _writeReq.Write(Self._socket, _lockedStart, _lockedEnd, _bufferCount, (_writeReq, status, error, state) =>
-                {
-                    var writeContext = (WriteContext)state;
-                    writeContext.PoolWriteReq(writeContext._writeReq);
-                    writeContext._writeReq = null;
-                    writeContext.ScheduleReturnFullyWrittenBlocks();
-                    writeContext.WriteStatus = status;
-                    writeContext.WriteError = error;
-                    writeContext.DoShutdownIfNeeded();
+                    _writeReq.Dispose();
+                    var _this = (WriteContext)state;
+                    _this.ScheduleReturnFullyWrittenBlocks();
+                    _this.WriteStatus = status;
+                    _this.WriteError = error;
+                    _this.DoShutdownIfNeeded();
                 }, this);
 
-                Self._head = lockedEndBlock;
-                Self._head.Start = lockedEndIndex;
+                Self._head = _lockedEnd.Block;
+                Self._head.Start = _lockedEnd.Index;
             }
 
             /// <summary>
@@ -546,21 +506,9 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
 
             public void Complete()
             {
-                Self.OnWriteCompleted(this);
+                Self.OnWriteCompleted(_byteCount, WriteStatus, WriteError);
             }
-
-            private void PoolWriteReq(UvWriteReq writeReq)
-            {
-                if (Self._writeReqPool.Count < MaxPooledWriteReqs)
-                {
-                    Self._writeReqPool.Enqueue(writeReq);
-                }
-                else
-                {
-                    writeReq.Dispose();
-                }
-            }
-
+            
             private void ScheduleReturnFullyWrittenBlocks()
             {
                 var block = _lockedStart.Block;
@@ -608,23 +556,7 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
                 _lockedStart = new MemoryPoolIterator2(head, head.Start);
                 _lockedEnd = new MemoryPoolIterator2(tail, tail.End);
 
-                BytesBetween(_lockedStart, _lockedEnd, out ByteCount, out _bufferCount);
-            }
-
-            public void Reset()
-            {
-                _lockedStart = default(MemoryPoolIterator2);
-                _lockedEnd = default(MemoryPoolIterator2);
-                _bufferCount = 0;
-                ByteCount = 0;
-
-                SocketShutdownSend = false;
-                SocketDisconnect = false;
-
-                WriteStatus = 0;
-                WriteError = null;
-
-                ShutdownSendStatus = 0;
+                BytesBetween(_lockedStart, _lockedEnd, out _byteCount, out _bufferCount);
             }
         }
     }
