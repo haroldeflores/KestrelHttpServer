@@ -64,18 +64,11 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
                     {
                         var messageBody = MessageBody.For(HttpVersion, _requestHeaders, this);
                         _keepAlive = messageBody.RequestKeepAlive;
-
-                        // _duplexStream may be null if flag switched while running
-                        if (!ReuseStreams || _duplexStream == null)
-                        {
-                            _requestBody = new FrameRequestStream();
-                            _responseBody = new FrameResponseStream(this);
-                            _duplexStream = new FrameDuplexStream(_requestBody, _responseBody);
-                        }
-
-                        RequestBody = _requestBody.StartAcceptingReads(messageBody);
-                        ResponseBody = _responseBody.StartAcceptingWrites();
-                        DuplexStream = _duplexStream;
+                        _requestBody = new FrameRequestStream(messageBody);
+                        RequestBody = _requestBody;
+                        _responseBody = new FrameResponseStream(this);
+                        ResponseBody = _responseBody;
+                        DuplexStream = new FrameDuplexStream(RequestBody, ResponseBody);
 
                         _abortedCts = null;
                         _manuallySetRequestAbortToken = null;
@@ -100,9 +93,6 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
                                 await FireOnStarting();
                             }
 
-                            _requestBody.PauseAcceptingReads();
-                            _responseBody.PauseAcceptingWrites();
-
                             if (_onCompleted != null)
                             {
                                 await FireOnCompleted();
@@ -113,12 +103,10 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
                             // If _requestAbort is set, the connection has already been closed.
                             if (!_requestAborted)
                             {
-                                _responseBody.ResumeAcceptingWrites();
                                 await ProduceEnd();
 
                                 if (_keepAlive)
                                 {
-                                    _requestBody.ResumeAcceptingReads();
                                     // Finish reading the request body in case the app did not.
                                     await messageBody.Consume();
                                 }

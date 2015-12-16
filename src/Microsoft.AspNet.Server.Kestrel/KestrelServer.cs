@@ -67,8 +67,7 @@ namespace Microsoft.AspNet.Server.Kestrel
                     ThreadPool = new LoggingThreadPool(trace),
                     DateHeaderValueManager = dateHeaderValueManager,
                     ConnectionFilter = information.ConnectionFilter,
-                    NoDelay = information.NoDelay,
-                    ReuseStreams = information.ReuseStreams
+                    NoDelay = information.NoDelay
                 });
 
                 _disposables.Push(engine);
