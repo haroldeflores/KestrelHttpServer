@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Linq;
 using Microsoft.AspNet.Server.Kestrel.Infrastructure;
+using System.Numerics;
 using Xunit;
 
 namespace Microsoft.AspNet.Server.KestrelTests
@@ -17,19 +18,92 @@ namespace Microsoft.AspNet.Server.KestrelTests
                 {
                     block.Array[block.End++] = ch;
                 }
+
+                var vectorMaxValues = new Vector<byte>(byte.MaxValue);
+
                 var iterator = block.GetIterator();
-                foreach (var ch in Enumerable.Range(0, 256).Select(x => (char)x))
+                foreach (var ch in Enumerable.Range(0, 256).Select(x => (byte)x))
                 {
+                    var vectorCh = new Vector<byte>(ch);
+
                     var hit = iterator;
-                    hit.Seek(ch);
+                    hit.Seek(vectorCh);
                     Assert.Equal(ch, iterator.GetLength(hit));
 
                     hit = iterator;
-                    hit.Seek(ch, byte.MaxValue);
+                    hit.Seek(vectorCh, vectorMaxValues);
                     Assert.Equal(ch, iterator.GetLength(hit));
 
                     hit = iterator;
-                    hit.Seek(byte.MaxValue, ch);
+                    hit.Seek(vectorMaxValues, vectorCh);
+                    Assert.Equal(ch, iterator.GetLength(hit));
+
+                    hit = iterator;
+                    hit.Seek(vectorCh, vectorMaxValues, vectorMaxValues);
+                    Assert.Equal(ch, iterator.GetLength(hit));
+
+                    hit = iterator;
+                    hit.Seek(vectorMaxValues, vectorCh, vectorMaxValues);
+                    Assert.Equal(ch, iterator.GetLength(hit));
+
+                    hit = iterator;
+                    hit.Seek(vectorCh, vectorMaxValues, vectorMaxValues);
+                    Assert.Equal(ch, iterator.GetLength(hit));
+                }
+            }
+        }
+
+        [Fact]
+        public void SeekWorksAcrossBlocks()
+        {
+            using (var pool = new MemoryPool2())
+            {
+                var block1 = pool.Lease(256);
+                var block2 = block1.Next = pool.Lease(256);
+                var block3 = block2.Next = pool.Lease(256);
+
+                foreach (var ch in Enumerable.Range(0, 34).Select(x => (byte)x))
+                {
+                    block1.Array[block1.End++] = ch;
+                }
+                foreach (var ch in Enumerable.Range(34, 25).Select(x => (byte)x))
+                {
+                    block2.Array[block2.End++] = ch;
+                }
+                foreach (var ch in Enumerable.Range(59, 197).Select(x => (byte)x))
+                {
+                    block3.Array[block3.End++] = ch;
+                }
+
+                var vectorMaxValues = new Vector<byte>(byte.MaxValue);
+
+                var iterator = block1.GetIterator();
+                foreach (var ch in Enumerable.Range(0, 256).Select(x => (byte)x))
+                {
+                    var vectorCh = new Vector<byte>(ch);
+
+                    var hit = iterator;
+                    hit.Seek(vectorCh);
+                    Assert.Equal(ch, iterator.GetLength(hit));
+
+                    hit = iterator;
+                    hit.Seek(vectorCh, vectorMaxValues);
+                    Assert.Equal(ch, iterator.GetLength(hit));
+
+                    hit = iterator;
+                    hit.Seek(vectorMaxValues, vectorCh);
+                    Assert.Equal(ch, iterator.GetLength(hit));
+
+                    hit = iterator;
+                    hit.Seek(vectorCh, vectorMaxValues, vectorMaxValues);
+                    Assert.Equal(ch, iterator.GetLength(hit));
+
+                    hit = iterator;
+                    hit.Seek(vectorMaxValues, vectorCh, vectorMaxValues);
+                    Assert.Equal(ch, iterator.GetLength(hit));
+
+                    hit = iterator;
+                    hit.Seek(vectorMaxValues, vectorMaxValues, vectorCh);
                     Assert.Equal(ch, iterator.GetLength(hit));
                 }
             }

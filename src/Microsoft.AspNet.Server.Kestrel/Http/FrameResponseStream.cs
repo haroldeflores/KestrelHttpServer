@@ -11,11 +11,12 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
     class FrameResponseStream : Stream
     {
         private readonly FrameContext _context;
-        private StreamState _state;
+        private FrameStreamState _state;
 
         public FrameResponseStream(FrameContext context)
         {
             _context = context;
+            _state = FrameStreamState.Closed;
         }
 
         public override bool CanRead => false;
@@ -77,20 +78,44 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
             return _context.FrameControl.WriteAsync(new ArraySegment<byte>(buffer, offset, count), cancellationToken);
         }
 
+        public Stream StartAcceptingWrites()
+        {
+            // Only start if not aborted
+            if (_state == FrameStreamState.Closed)
+            {
+                _state = FrameStreamState.Open;
+            }
+
+            return this;
+        }
+
+        public void PauseAcceptingWrites()
+        {
+            _state = FrameStreamState.Closed;
+        }
+
+        public void ResumeAcceptingWrites()
+        {
+            if (_state == FrameStreamState.Closed)
+            {
+                _state = FrameStreamState.Open;
+            }
+        }
+
         public void StopAcceptingWrites()
         {
             // Can't use dispose (or close) as can be disposed too early by user code
             // As exampled in EngineTests.ZeroContentLengthNotSetAutomaticallyForCertainStatusCodes
-            _state = StreamState.Disposed;
+            _state = FrameStreamState.Closed;
         }
 
         public void Abort()
         {
             // We don't want to throw an ODE until the app func actually completes.
             // If the request is aborted, we throw an IOException instead.
-            if (_state != StreamState.Disposed)
+            if (_state != FrameStreamState.Closed)
             {
-                _state = StreamState.Aborted;
+                _state = FrameStreamState.Aborted;
             }
         }
 
@@ -98,20 +123,13 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
         {
             switch (_state)
             {
-                case StreamState.Open:
+                case FrameStreamState.Open:
                     return;
-                case StreamState.Disposed:
+                case FrameStreamState.Closed:
                     throw new ObjectDisposedException(nameof(FrameResponseStream));
-                case StreamState.Aborted:
+                case FrameStreamState.Aborted:
                     throw new IOException("The request has been aborted.");
             }
-        }
-
-        private enum StreamState
-        {
-            Open,
-            Disposed,
-            Aborted
         }
     }
 }

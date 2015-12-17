@@ -3,25 +3,12 @@
 
 using System;
 using System.Diagnostics;
-using System.Linq;
 using System.Numerics;
 
 namespace Microsoft.AspNet.Server.Kestrel.Infrastructure
 {
     public struct MemoryPoolIterator2
     {
-        /// <summary>
-        /// Array of "minus one" bytes of the length of SIMD operations on the current hardware. Used as an argument in the
-        /// vector dot product that counts matching character occurrence.
-        /// </summary>
-        private static Vector<byte> _dotCount = new Vector<byte>(Byte.MaxValue);
-
-        /// <summary>
-        /// Array of negative numbers starting at 0 and continuing for the length of SIMD operations on the current hardware.
-        /// Used as an argument in the vector dot product that determines matching character index.
-        /// </summary>
-        private static Vector<byte> _dotIndex = new Vector<byte>(Enumerable.Range(0, Vector<byte>.Count).Select(x => (byte)-x).ToArray());
-
         private MemoryPoolBlock2 _block;
         private int _index;
 
@@ -181,16 +168,12 @@ namespace Microsoft.AspNet.Server.Kestrel.Infrastructure
             }
         }
 
-        public int Seek(int char0)
+        public int Seek(Vector<byte> byte0Vector)
         {
             if (IsDefault)
             {
                 return -1;
             }
-
-            var byte0 = (byte)char0;
-            var vectorStride = Vector<byte>.Count;
-            var ch0Vector = new Vector<byte>(byte0);
 
             var block = _block;
             var index = _index;
@@ -212,35 +195,31 @@ namespace Microsoft.AspNet.Server.Kestrel.Infrastructure
                 while (block.End != index)
                 {
                     var following = block.End - index;
-                    if (following >= vectorStride)
+                    if (following >= Vector<byte>.Count)
                     {
                         var data = new Vector<byte>(array, index);
-                        var ch0Equals = Vector.Equals(data, ch0Vector);
-                        var ch0Count = Vector.Dot(ch0Equals, _dotCount);
+                        var byte0Equals = Vector.Equals(data, byte0Vector);
 
-                        if (ch0Count == 0)
+                        if (byte0Equals.Equals(Vector<byte>.Zero))
                         {
-                            index += vectorStride;
+                            index += Vector<byte>.Count;
                             continue;
                         }
-                        else if (ch0Count == 1)
-                        {
-                            _block = block;
-                            _index = index + Vector.Dot(ch0Equals, _dotIndex);
-                            return char0;
-                        }
-                        else
-                        {
-                            following = vectorStride;
-                        }
+
+                        _block = block;
+                        _index = index + FindFirstEqualByte(byte0Equals);
+                        return byte0Vector[0];
                     }
+
+                    var byte0 = byte0Vector[0];
+
                     while (following > 0)
                     {
                         if (block.Array[index] == byte0)
                         {
                             _block = block;
                             _index = index;
-                            return char0;
+                            return byte0;
                         }
                         following--;
                         index++;
@@ -249,18 +228,12 @@ namespace Microsoft.AspNet.Server.Kestrel.Infrastructure
             }
         }
 
-        public int Seek(int char0, int char1)
+        public int Seek(Vector<byte> byte0Vector, Vector<byte> byte1Vector)
         {
             if (IsDefault)
             {
                 return -1;
             }
-
-            var byte0 = (byte)char0;
-            var byte1 = (byte)char1;
-            var vectorStride = Vector<byte>.Count;
-            var ch0Vector = new Vector<byte>(byte0);
-            var ch1Vector = new Vector<byte>(byte1);
 
             var block = _block;
             var index = _index;
@@ -282,41 +255,44 @@ namespace Microsoft.AspNet.Server.Kestrel.Infrastructure
                 while (block.End != index)
                 {
                     var following = block.End - index;
-                    if (following >= vectorStride)
+                    if (following >= Vector<byte>.Count)
                     {
                         var data = new Vector<byte>(array, index);
-                        var ch0Equals = Vector.Equals(data, ch0Vector);
-                        var ch0Count = Vector.Dot(ch0Equals, _dotCount);
-                        var ch1Equals = Vector.Equals(data, ch1Vector);
-                        var ch1Count = Vector.Dot(ch1Equals, _dotCount);
+                        var byte0Equals = Vector.Equals(data, byte0Vector);
+                        var byte1Equals = Vector.Equals(data, byte1Vector);
+                        int byte0Index = int.MaxValue;
+                        int byte1Index = int.MaxValue;
 
-                        if (ch0Count == 0 && ch1Count == 0)
+                        if (!byte0Equals.Equals(Vector<byte>.Zero))
                         {
-                            index += vectorStride;
+                            byte0Index = FindFirstEqualByte(byte0Equals);
+                        }
+                        if (!byte1Equals.Equals(Vector<byte>.Zero))
+                        {
+                            byte1Index = FindFirstEqualByte(byte1Equals);
+                        }
+
+                        if (byte0Index == int.MaxValue && byte1Index == int.MaxValue)
+                        {
+                            index += Vector<byte>.Count;
                             continue;
                         }
-                        else if (ch0Count < 2 && ch1Count < 2)
+
+                        _block = block;
+
+                        if (byte0Index < byte1Index)
                         {
-                            var ch0Index = ch0Count == 1 ? Vector.Dot(ch0Equals, _dotIndex) : byte.MaxValue;
-                            var ch1Index = ch1Count == 1 ? Vector.Dot(ch1Equals, _dotIndex) : byte.MaxValue;
-                            if (ch0Index < ch1Index)
-                            {
-                                _block = block;
-                                _index = index + ch0Index;
-                                return char0;
-                            }
-                            else
-                            {
-                                _block = block;
-                                _index = index + ch1Index;
-                                return char1;
-                            }
+                            _index = index + byte0Index;
+                            return byte0Vector[0];
                         }
-                        else
-                        {
-                            following = vectorStride;
-                        }
+
+                        _index = index + byte1Index;
+                        return byte1Vector[0];
                     }
+
+                    byte byte0 = byte0Vector[0];
+                    byte byte1 = byte1Vector[0];
+
                     while (following > 0)
                     {
                         var byteIndex = block.Array[index];
@@ -324,13 +300,13 @@ namespace Microsoft.AspNet.Server.Kestrel.Infrastructure
                         {
                             _block = block;
                             _index = index;
-                            return char0;
+                            return byte0;
                         }
                         else if (byteIndex == byte1)
                         {
                             _block = block;
                             _index = index;
-                            return char1;
+                            return byte1;
                         }
                         following--;
                         index++;
@@ -339,20 +315,12 @@ namespace Microsoft.AspNet.Server.Kestrel.Infrastructure
             }
         }
 
-        public int Seek(int char0, int char1, int char2)
+        public int Seek(Vector<byte> byte0Vector, Vector<byte> byte1Vector, Vector<byte> byte2Vector)
         {
             if (IsDefault)
             {
                 return -1;
             }
-
-            var byte0 = (byte)char0;
-            var byte1 = (byte)char1;
-            var byte2 = (byte)char2;
-            var vectorStride = Vector<byte>.Count;
-            var ch0Vector = new Vector<byte>(byte0);
-            var ch1Vector = new Vector<byte>(byte1);
-            var ch2Vector = new Vector<byte>(byte2);
 
             var block = _block;
             var index = _index;
@@ -374,64 +342,72 @@ namespace Microsoft.AspNet.Server.Kestrel.Infrastructure
                 while (block.End != index)
                 {
                     var following = block.End - index;
-                    if (following >= vectorStride)
+                    if (following >= Vector<byte>.Count)
                     {
                         var data = new Vector<byte>(array, index);
-                        var ch0Equals = Vector.Equals(data, ch0Vector);
-                        var ch0Count = Vector.Dot(ch0Equals, _dotCount);
-                        var ch1Equals = Vector.Equals(data, ch1Vector);
-                        var ch1Count = Vector.Dot(ch1Equals, _dotCount);
-                        var ch2Equals = Vector.Equals(data, ch2Vector);
-                        var ch2Count = Vector.Dot(ch2Equals, _dotCount);
+                        var byte0Equals = Vector.Equals(data, byte0Vector);
+                        var byte1Equals = Vector.Equals(data, byte1Vector);
+                        var byte2Equals = Vector.Equals(data, byte2Vector);
+                        int byte0Index = int.MaxValue;
+                        int byte1Index = int.MaxValue;
+                        int byte2Index = int.MaxValue;
 
-                        if (ch0Count == 0 && ch1Count == 0 && ch2Count == 0)
+                        if (!byte0Equals.Equals(Vector<byte>.Zero))
                         {
-                            index += vectorStride;
+                            byte0Index = FindFirstEqualByte(byte0Equals);
+                        }
+                        if (!byte1Equals.Equals(Vector<byte>.Zero))
+                        {
+                            byte1Index = FindFirstEqualByte(byte1Equals);
+                        }
+                        if (!byte2Equals.Equals(Vector<byte>.Zero))
+                        {
+                            byte2Index = FindFirstEqualByte(byte2Equals);
+                        }
+
+                        if (byte0Index == int.MaxValue && byte1Index == int.MaxValue && byte2Index == int.MaxValue)
+                        {
+                            index += Vector<byte>.Count;
                             continue;
                         }
-                        else if (ch0Count < 2 && ch1Count < 2 && ch2Count < 2)
-                        {
-                            var ch0Index = ch0Count == 1 ? Vector.Dot(ch0Equals, _dotIndex) : byte.MaxValue;
-                            var ch1Index = ch1Count == 1 ? Vector.Dot(ch1Equals, _dotIndex) : byte.MaxValue;
-                            var ch2Index = ch2Count == 1 ? Vector.Dot(ch2Equals, _dotIndex) : byte.MaxValue;
 
-                            int toReturn, toMove;
-                            if (ch0Index < ch1Index)
+                        int toReturn, toMove;
+                        if (byte0Index < byte1Index)
+                        {
+                            if (byte0Index < byte2Index)
                             {
-                                if (ch0Index < ch2Index)
-                                {
-                                    toReturn = char0;
-                                    toMove = ch0Index;
-                                }
-                                else
-                                {
-                                    toReturn = char2;
-                                    toMove = ch2Index;
-                                }
+                                toReturn = byte0Vector[0];
+                                toMove = byte0Index;
                             }
                             else
                             {
-                                if (ch1Index < ch2Index)
-                                {
-                                    toReturn = char1;
-                                    toMove = ch1Index;
-                                }
-                                else
-                                {
-                                    toReturn = char2;
-                                    toMove = ch2Index;
-                                }
+                                toReturn = byte2Vector[0];
+                                toMove = byte2Index;
                             }
-
-                            _block = block;
-                            _index = index + toMove;
-                            return toReturn;
                         }
                         else
                         {
-                            following = vectorStride;
+                            if (byte1Index < byte2Index)
+                            {
+                                toReturn = byte1Vector[0];
+                                toMove = byte1Index;
+                            }
+                            else
+                            {
+                                toReturn = byte2Vector[0];
+                                toMove = byte2Index;
+                            }
                         }
+
+                        _block = block;
+                        _index = index + toMove;
+                        return toReturn;
                     }
+
+                    var byte0 = byte0Vector[0];
+                    var byte1 = byte1Vector[0];
+                    var byte2 = byte2Vector[0];
+
                     while (following > 0)
                     {
                         var byteIndex = block.Array[index];
@@ -439,25 +415,53 @@ namespace Microsoft.AspNet.Server.Kestrel.Infrastructure
                         {
                             _block = block;
                             _index = index;
-                            return char0;
+                            return byte0;
                         }
                         else if (byteIndex == byte1)
                         {
                             _block = block;
                             _index = index;
-                            return char1;
+                            return byte1;
                         }
                         else if (byteIndex == byte2)
                         {
                             _block = block;
                             _index = index;
-                            return char2;
+                            return byte2;
                         }
                         following--;
                         index++;
                     }
                 }
             }
+        }
+
+        private static int FindFirstEqualByte(Vector<byte> byteEquals)
+        {
+            // Quasi-tree search
+            var vector64 = Vector.AsVectorInt64(byteEquals);
+            for (var i = 0; i < Vector<long>.Count; i++)
+            {
+                var longValue = vector64[i];
+                if (longValue == 0) continue;
+
+                var shift = i << 1;
+                var offset = shift << 2;
+                var vector32 = Vector.AsVectorInt32(byteEquals);
+                if (vector32[shift] != 0)
+                {
+                    if (byteEquals[offset] != 0) return offset;
+                    if (byteEquals[++offset] != 0) return offset;
+                    if (byteEquals[++offset] != 0) return offset;
+                    return ++offset;
+                }
+                offset += 4;
+                if (byteEquals[offset] != 0) return offset;
+                if (byteEquals[++offset] != 0) return offset;
+                if (byteEquals[++offset] != 0) return offset;
+                return ++offset;
+            }
+            throw new InvalidOperationException();
         }
 
         /// <summary>
