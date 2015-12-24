@@ -53,8 +53,7 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
         {
             ValidateState();
 
-            // ValueTask uses .GetAwaiter().GetResult() if necessary
-            return ReadAsync(buffer, offset, count).Result;
+            return ReadAsync(buffer, offset, count).GetAwaiter().GetResult();
         }
 
 #if NET451
@@ -81,7 +80,7 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
 
             var tcs = new TaskCompletionSource<int>(state);
             var task = _body.ReadAsync(new ArraySegment<byte>(buffer, offset, count), cancellationToken);
-            task.AsTask().ContinueWith((task2, state2) =>
+            task.ContinueWith((task2, state2) =>
             {
                 var tcs2 = (TaskCompletionSource<int>)state2;
                 if (task2.IsCanceled)
@@ -105,8 +104,7 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
         {
             ValidateState();
 
-            // Needs .AsTask to match Stream's Async method return types
-            return _body.ReadAsync(new ArraySegment<byte>(buffer, offset, count), cancellationToken).AsTask();
+            return _body.ReadAsync(new ArraySegment<byte>(buffer, offset, count), cancellationToken);
         }
 
         public override void Write(byte[] buffer, int offset, int count)
