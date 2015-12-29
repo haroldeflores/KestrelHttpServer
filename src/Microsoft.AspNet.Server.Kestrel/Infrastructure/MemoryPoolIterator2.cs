@@ -92,22 +92,28 @@ namespace Microsoft.AspNet.Server.Kestrel.Infrastructure
 
         public int Peek()
         {
-            var block = _block;
-            if (block == null)
+            if (_block == null)
+            {
+                return -1;
+            }
+            else if (_index < _block.End)
+            {
+                return _block.Array[_index];
+            }
+            else if (_block.Next == null)
             {
                 return -1;
             }
 
-            var index = _index;
-
-            if (index < block.End)
+            var block = _block.Next;
+            var index = block.Start;
+            while (true)
             {
-                return block.Array[index];
-            }
-
-            do
-            {
-                if (block.Next == null)
+                if (index < block.End)
+                {
+                    return block.Array[index];
+                }
+                else if (block.Next == null)
                 {
                     return -1;
                 }
@@ -116,12 +122,7 @@ namespace Microsoft.AspNet.Server.Kestrel.Infrastructure
                     block = block.Next;
                     index = block.Start;
                 }
-
-                if (index < block.End)
-                {
-                    return block.Array[index];
-                }
-            } while (true);
+            }
         }
 
         public unsafe long PeekLong()
@@ -132,9 +133,9 @@ namespace Microsoft.AspNet.Server.Kestrel.Infrastructure
             }
             else if (_block.End - _index >= sizeof(long))
             {
-                fixed (byte* ptr = _block.Array)
+                fixed (byte* ptr = &_block.Array[_index])
                 {
-                    return *(long*)(ptr + _index);
+                    return *(long*)(ptr);
                 }
             }
             else if (_block.Next == null)
@@ -152,15 +153,15 @@ namespace Microsoft.AspNet.Server.Kestrel.Infrastructure
                 }
 
                 long blockLong;
-                fixed (byte* ptr = _block.Array)
+                fixed (byte* ptr = &_block.Array[_block.End - sizeof(long)])
                 {
-                    blockLong = *(long*)(ptr + _block.End - sizeof(long));
+                    blockLong = *(long*)(ptr);
                 }
 
                 long nextLong;
-                fixed (byte* ptr = _block.Next.Array)
+                fixed (byte* ptr = &_block.Next.Array[_block.Next.Start])
                 {
-                    nextLong = *(long*)(ptr + _block.Next.Start);
+                    nextLong = *(long*)(ptr );
                 }
 
                 return (blockLong >> (sizeof(long) - blockBytes) * 8) | (nextLong << (sizeof(long) - nextBytes) * 8);
@@ -513,24 +514,21 @@ namespace Microsoft.AspNet.Server.Kestrel.Infrastructure
             var block = _block;
             var index = _index;
             var length = 0;
-            checked
+            while (true)
             {
-                while (true)
+                if (block == end._block)
                 {
-                    if (block == end._block)
-                    {
-                        return length + end._index - index;
-                    }
-                    else if (block.Next == null)
-                    {
-                        throw new InvalidOperationException("end did not follow iterator");
-                    }
-                    else
-                    {
-                        length += block.End - index;
-                        block = block.Next;
-                        index = block.Start;
-                    }
+                    return length + end._index - index;
+                }
+                else if (block.Next == null)
+                {
+                    throw new InvalidOperationException("end did not follow iterator");
+                }
+                else
+                {
+                    length += block.End - index;
+                    block = block.Next;
+                    index = block.Start;
                 }
             }
         }
@@ -669,9 +667,10 @@ namespace Microsoft.AspNet.Server.Kestrel.Infrastructure
                         bytesLeftInBlockMinusSpan = bytesLeftInBlock - 3;
                     }
 
-                    fixed (byte* pOutput = block.Data.Array)
+                    fixed (byte* pOutput = &block.Data.Array[block.End])
                     {
-                        var output = pOutput + block.End;
+                        //this line is needed to allow output be an register var 
+                        var output = pOutput;
 
                         var copied = 0;
                         for (; input < inputEndMinusSpan && copied < bytesLeftInBlockMinusSpan; copied += 4)
