@@ -59,6 +59,39 @@ namespace Microsoft.AspNet.Server.Kestrel.Infrastructure
 
         public int Take()
         {
+            if (_block == null)
+            {
+                return -1;
+            }
+            else if (_index < _block.End)
+            {
+                return _block.Array[_index++];
+            }
+
+            var block = _block;
+            var index = _index;
+            while (true)
+            {
+                if (index < block.End)
+                {
+                    _block = block;
+                    _index = index + 1;
+                    return block.Array[index];
+                }
+                else if (block.Next == null)
+                {
+                    return -1;
+                }
+                else
+                {
+                    block = block.Next;
+                    index = block.Start;
+                }
+            }
+        }
+
+        public int Peek()
+        {
             var block = _block;
             if (block == null)
             {
@@ -69,7 +102,6 @@ namespace Microsoft.AspNet.Server.Kestrel.Infrastructure
 
             if (index < block.End)
             {
-                _index = index + 1;
                 return block.Array[index];
             }
 
@@ -87,46 +119,9 @@ namespace Microsoft.AspNet.Server.Kestrel.Infrastructure
 
                 if (index < block.End)
                 {
-                    _block = block;
-                    _index = index + 1;
                     return block.Array[index];
                 }
             } while (true);
-        }
-
-        public int Peek()
-        {
-            if (_block == null)
-            {
-                return -1;
-            }
-            else if (_index < _block.End)
-            {
-                return _block.Array[_index];
-            }
-            else if (_block.Next == null)
-            {
-                return -1;
-            }
-
-            var block = _block.Next;
-            var index = block.Start;
-            while (true)
-            {
-                if (index < block.End)
-                {
-                    return block.Array[index];
-                }
-                else if (block.Next == null)
-                {
-                    return -1;
-                }
-                else
-                {
-                    block = block.Next;
-                    index = block.Start;
-                }
-            }
         }
 
         public unsafe long PeekLong()
@@ -518,21 +513,24 @@ namespace Microsoft.AspNet.Server.Kestrel.Infrastructure
             var block = _block;
             var index = _index;
             var length = 0;
-            while (true)
+            checked
             {
-                if (block == end._block)
+                while (true)
                 {
-                    return length + end._index - index;
-                }
-                else if (block.Next == null)
-                {
-                    throw new InvalidOperationException("end did not follow iterator");
-                }
-                else
-                {
-                    length += block.End - index;
-                    block = block.Next;
-                    index = block.Start;
+                    if (block == end._block)
+                    {
+                        return length + end._index - index;
+                    }
+                    else if (block.Next == null)
+                    {
+                        throw new InvalidOperationException("end did not follow iterator");
+                    }
+                    else
+                    {
+                        length += block.End - index;
+                        block = block.Next;
+                        index = block.Start;
+                    }
                 }
             }
         }
