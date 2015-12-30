@@ -74,7 +74,11 @@ namespace Microsoft.AspNet.Server.Kestrel.Filter
 
         public override void Write(byte[] buffer, int offset, int count)
         {
-            _socketInput.IncomingData(buffer, offset, count);
+            var inputBuffer = _socketInput.IncomingStart(count);
+
+            Buffer.BlockCopy(buffer, offset, inputBuffer.Data.Array, inputBuffer.Data.Offset, count);
+
+            _socketInput.IncomingComplete(count, error: null);
         }
 
         public override Task WriteAsync(byte[] buffer, int offset, int count, CancellationToken token)
@@ -86,7 +90,7 @@ namespace Microsoft.AspNet.Server.Kestrel.Filter
         protected override void Dispose(bool disposing)
         {
             // Close _socketInput with a fake zero-length write that will result in a zero-length read.
-            _socketInput.IncomingData(null, 0, 0);
+            _socketInput.IncomingComplete(0, error: null);
             base.Dispose(disposing);
         }
     }

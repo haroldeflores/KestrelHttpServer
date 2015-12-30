@@ -1,8 +1,8 @@
 ﻿// Copyright (c) .NET Foundation. All rights reserved.
 // Licensed under the Apache License, Version 2.0. See License.txt in the project root for license information.
 
+using System;
 using System.Threading.Tasks;
-using Microsoft.AspNet.Server.Kestrel.Infrastructure;
 
 namespace Microsoft.AspNet.Server.Kestrel.Http
 {
@@ -10,9 +10,15 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
     {
         public static ValueTask<int> ReadAsync(this SocketInput input, byte[] buffer, int offset, int count)
         {
-            while (input.IsCompleted)
+            while (true)
             {
+                if (!input.IsCompleted)
+                {
+                    return input.ReadAsyncAwaited(buffer, offset, count);
+                }
+
                 var begin = input.ConsumingStart();
+
                 int actual;
                 var end = begin.CopyTo(buffer, offset, count, out actual);
                 input.ConsumingComplete(end, end);
@@ -26,8 +32,6 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
                     return 0;
                 }
             }
-
-            return input.ReadAsyncAwaited(buffer, offset, count);
         }
 
         private static async Task<int> ReadAsyncAwaited(this SocketInput input, byte[] buffer, int offset, int count)

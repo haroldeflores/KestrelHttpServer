@@ -5,6 +5,7 @@ using System;
 using System.IO;
 using System.Runtime.CompilerServices;
 using System.Threading;
+using System.Threading.Tasks;
 using Microsoft.AspNet.Server.Kestrel.Infrastructure;
 
 namespace Microsoft.AspNet.Server.Kestrel.Http
@@ -24,6 +25,7 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
         private MemoryPoolBlock2 _head;
         private MemoryPoolBlock2 _tail;
         private MemoryPoolBlock2 _pinned;
+        private readonly object _sync = new Object();
 
         public SocketInput(MemoryPool2 memory, IThreadPool threadPool)
         {
@@ -32,92 +34,154 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
             _awaitableState = _awaitableIsNotCompleted;
         }
 
+        public ArraySegment<byte> Buffer { get; set; }
+
         public bool RemoteIntakeFin { get; set; }
 
-        public bool IsCompleted => (_awaitableState == _awaitableIsCompleted);
-
-        public MemoryPoolBlock2 IncomingStart()
+        public bool IsCompleted
         {
-            const int minimumSize = 2048;
-
-            if (_tail != null && minimumSize <= _tail.Data.Offset + _tail.Data.Count - _tail.End)
+            get
             {
-                _pinned = _tail;
+                return Equals(_awaitableState, _awaitableIsCompleted);
             }
-            else
-            {
-                _pinned = _memory.Lease();
-            }
-
-            return _pinned;
         }
 
-        public void IncomingData(byte[] buffer, int offset, int count)
+        public void Skip(int count)
         {
-            if (count > 0)
+            Buffer = new ArraySegment<byte>(Buffer.Array, Buffer.Offset + count, Buffer.Count - count);
+        }
+
+        public ArraySegment<byte> Take(int count)
+        {
+            var taken = new ArraySegment<byte>(Buffer.Array, Buffer.Offset, count);
+            Skip(count);
+            return taken;
+        }
+
+        public IncomingBuffer IncomingStart(int minimumSize)
+        {
+            lock (_sync)
             {
-                if (_tail == null)
+                if (_tail != null && minimumSize <= _tail.Data.Offset + _tail.Data.Count - _tail.End)
                 {
-                    _tail = _memory.Lease();
+                    _pinned = _tail;
+                    var data = new ArraySegment<byte>(_pinned.Data.Array, _pinned.End, _pinned.Data.Offset + _pinned.Data.Count - _pinned.End);
+                    var dataPtr = _pinned.Pin() + _pinned.End;
+                    return new IncomingBuffer
+                    {
+                        Data = data,
+                        DataPtr = dataPtr,
+                    };
                 }
-
-                var iterator = new MemoryPoolIterator2(_tail, _tail.End);
-                iterator.CopyFrom(buffer, offset, count);
-
-                if (_head == null)
-                {
-                    _head = _tail;
-                }
-
-                _tail = iterator.Block;
             }
-            else
+
+            _pinned = _memory.Lease(minimumSize);
+            return new IncomingBuffer
             {
-                RemoteIntakeFin = true;
-            }
-
-            Complete();
+                Data = _pinned.Data,
+                DataPtr = _pinned.Pin() + _pinned.End
+            };
         }
 
         public void IncomingComplete(int count, Exception error)
         {
-            // Unpin may called without an earlier Pin 
-            if (_pinned != null)
+            Action awaitableState;
+
+            lock (_sync)
             {
-
-                _pinned.End += count;
-
-                if (_head == null)
+                // Unpin may called without an earlier Pin 
+                if (_pinned != null)
                 {
-                    _head = _tail = _pinned;
-                }
-                else if (_tail == _pinned)
-                {
-                    // NO-OP: this was a read into unoccupied tail-space
-                }
-                else
-                {
-                    _tail.Next = _pinned;
-                    _tail = _pinned;
-                }
+                    _pinned.Unpin();
 
+                    _pinned.End += count;
+                    if (_head == null)
+                    {
+                        _head = _tail = _pinned;
+                    }
+                    else if (_tail == _pinned)
+                    {
+                        // NO-OP: this was a read into unoccupied tail-space
+                    }
+                    else
+                    {
+                        _tail.Next = _pinned;
+                        _tail = _pinned;
+                    }
+                }
                 _pinned = null;
+
+                if (count == 0)
+                {
+                    RemoteIntakeFin = true;
+                }
+                if (error != null)
+                {
+                    _awaitableError = error;
+                }
+
+                awaitableState = Interlocked.Exchange(
+                    ref _awaitableState,
+                    _awaitableIsCompleted);
+
+                _manualResetEvent.Set();
             }
 
-            if (count == 0)
+            if (awaitableState != _awaitableIsCompleted &&
+                awaitableState != _awaitableIsNotCompleted)
             {
-                RemoteIntakeFin = true;
+                _threadPool.Run(awaitableState);
             }
-            if (error != null)
-            {
-                _awaitableError = error;
-            }
-
-            Complete();
         }
 
-        private void Complete()
+        public MemoryPoolIterator2 ConsumingStart()
         {
+            lock (_sync)
+            {
+                return new MemoryPoolIterator2(_head);
+            }
+        }
+
+        public void ConsumingComplete(
+            MemoryPoolIterator2 consumed,
+            MemoryPoolIterator2 examined)
+        {
+            MemoryPoolBlock2 returnStart = null;
+            MemoryPoolBlock2 returnEnd = null;
+            lock (_sync)
+            {
+                if (!consumed.IsDefault)
+                {
+                    returnStart = _head;
+                    returnEnd = consumed.Block;
+                    _head = consumed.Block;
+                    _head.Start = consumed.Index;
+                }
+                if (!examined.IsDefault &&
+                    examined.IsEnd &&
+                    RemoteIntakeFin == false &&
+                    _awaitableError == null)
+                {
+                    _manualResetEvent.Reset();
+
+                    var awaitableState = Interlocked.CompareExchange(
+                        ref _awaitableState,
+                        _awaitableIsNotCompleted,
+                        _awaitableIsCompleted);
+                }
+            }
+            while (returnStart != returnEnd)
+            {
+                var returnBlock = returnStart;
+                returnStart = returnStart.Next;
+                returnBlock.Pool?.Return(returnBlock);
+            }
+        }
+
+        public void AbortAwaiting()
+        {
+            _awaitableError = new ObjectDisposedException(nameof(SocketInput), "The request was aborted");
+
             var awaitableState = Interlocked.Exchange(
                 ref _awaitableState,
                 _awaitableIsCompleted);
@@ -129,52 +193,6 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
             {
                 _threadPool.Run(awaitableState);
             }
-        }
-
-        public MemoryPoolIterator2 ConsumingStart()
-        {
-            return new MemoryPoolIterator2(_head);
-        }
-
-        public void ConsumingComplete(
-            MemoryPoolIterator2 consumed,
-            MemoryPoolIterator2 examined)
-        {
-            MemoryPoolBlock2 returnStart = null;
-            MemoryPoolBlock2 returnEnd = null;
-            if (!consumed.IsDefault)
-            {
-                returnStart = _head;
-                returnEnd = consumed.Block;
-                _head = consumed.Block;
-                _head.Start = consumed.Index;
-            }
-            if (!examined.IsDefault &&
-                examined.IsEnd &&
-                RemoteIntakeFin == false &&
-                _awaitableError == null)
-            {
-                _manualResetEvent.Reset();
-
-                var awaitableState = Interlocked.CompareExchange(
-                    ref _awaitableState,
-                    _awaitableIsNotCompleted,
-                    _awaitableIsCompleted);
-            }
-
-            while (returnStart != returnEnd)
-            {
-                var returnBlock = returnStart;
-                returnStart = returnStart.Next;
-                returnBlock.Pool.Return(returnBlock);
-            }
-        }
-
-        public void AbortAwaiting()
-        {
-            _awaitableError = new ObjectDisposedException(nameof(SocketInput), "The request was aborted");
-
-            Complete();
         }
 
         public SocketInput GetAwaiter()
@@ -228,6 +246,12 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
             {
                 throw new IOException(error.Message, error);
             }
+        }
+
+        public struct IncomingBuffer
+        {
+            public ArraySegment<byte> Data;
+            public IntPtr DataPtr;
         }
     }
 }
