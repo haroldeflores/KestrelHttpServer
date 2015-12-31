@@ -22,11 +22,10 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
 
         public bool RequestKeepAlive { get; protected set; }
 
-        public Task<int> ReadAsync(ArraySegment<byte> buffer, CancellationToken cancellationToken = default(CancellationToken))
+        public ValueTask<int> ReadAsync(ArraySegment<byte> buffer, CancellationToken cancellationToken = default(CancellationToken))
         {
-            Task<int> result = null;
             var send100Continue = 0;
-            result = ReadAsyncImplementation(buffer, cancellationToken);
+            var result = ReadAsyncImplementation(buffer, cancellationToken);
             if (!result.IsCompleted)
             {
                 send100Continue = Interlocked.Exchange(ref _send100Continue, 0);
@@ -40,7 +39,7 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
 
         public async Task Consume(CancellationToken cancellationToken = default(CancellationToken))
         {
-            Task<int> result;
+            ValueTask<int> result;
             var send100checked = false;
             do
             {
@@ -56,7 +55,8 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
                         send100checked = true;
                     }
                 }
-                else if (result.GetAwaiter().GetResult() == 0) 
+                // ValueTask uses .GetAwaiter().GetResult() if necessary
+                else if (result.Result == 0) 
                 {
                     // Completed Task, end of stream
                     return;
@@ -69,31 +69,31 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
             } while (await result != 0);
         }
 
-        public abstract Task<int> ReadAsyncImplementation(ArraySegment<byte> buffer, CancellationToken cancellationToken);
+        public abstract ValueTask<int> ReadAsyncImplementation(ArraySegment<byte> buffer, CancellationToken cancellationToken);
 
         public static MessageBody For(
             string httpVersion,
-            IDictionary<string, StringValues> headers,
+            FrameRequestHeaders headers,
             FrameContext context)
         {
             // see also http://tools.ietf.org/html/rfc2616#section-4.4
 
             var keepAlive = httpVersion != "HTTP/1.0";
 
-            string connection;
-            if (TryGet(headers, "Connection", out connection))
+            var connection = headers.HeaderConnection.ToString();
+            if (connection.Length > 0)
             {
                 keepAlive = connection.Equals("keep-alive", StringComparison.OrdinalIgnoreCase);
             }
 
-            string transferEncoding;
-            if (TryGet(headers, "Transfer-Encoding", out transferEncoding))
+            var transferEncoding = headers.HeaderTransferEncoding.ToString();
+            if (transferEncoding.Length > 0)
             {
                 return new ForChunkedEncoding(keepAlive, context);
             }
 
-            string contentLength;
-            if (TryGet(headers, "Content-Length", out contentLength))
+            var contentLength = headers.HeaderContentLength.ToString();
+            if (contentLength.Length > 0)
             {
                 return new ForContentLength(keepAlive, int.Parse(contentLength), context);
             }
@@ -106,30 +106,6 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
             return new ForRemainingData(context);
         }
 
-        public static bool TryGet(IDictionary<string, StringValues> headers, string name, out string value)
-        {
-            StringValues values;
-            if (!headers.TryGetValue(name, out values) || values.Count == 0)
-            {
-                value = null;
-                return false;
-            }
-            var count = values.Count;
-            if (count == 0)
-            {
-                value = null;
-                return false;
-            }
-            if (count == 1)
-            {
-                value = values[0];
-                return true;
-            }
-            value = string.Join(",", values.ToArray());
-            return true;
-        }
-
-
         private class ForRemainingData : MessageBody
         {
             public ForRemainingData(FrameContext context)
@@ -137,7 +113,7 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
             {
             }
 
-            public override Task<int> ReadAsyncImplementation(ArraySegment<byte> buffer, CancellationToken cancellationToken)
+            public override ValueTask<int> ReadAsyncImplementation(ArraySegment<byte> buffer, CancellationToken cancellationToken)
             {
                 return _context.SocketInput.ReadAsync(buffer.Array, buffer.Offset, buffer.Array == null ? 8192 : buffer.Count);
             }
@@ -156,7 +132,7 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
                 _inputLength = _contentLength;
             }
 
-            public override async Task<int> ReadAsyncImplementation(ArraySegment<byte> buffer, CancellationToken cancellationToken)
+            public override ValueTask<int> ReadAsyncImplementation(ArraySegment<byte> buffer, CancellationToken cancellationToken)
             {
                 var input = _context.SocketInput;
 
@@ -166,9 +142,29 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
                     return 0;
                 }
 
-                var actual = await _context.SocketInput.ReadAsync(buffer.Array, buffer.Offset, limit);
-                _inputLength -= actual;
+                var task = _context.SocketInput.ReadAsync(buffer.Array, buffer.Offset, limit);
 
+                if (task.IsCompleted)
+                {
+                    // .GetAwaiter().GetResult() done by ValueTask if needed
+                    var actual = task.Result;
+                    _inputLength -= actual;
+                    if (actual == 0)
+                    {
+                        throw new InvalidDataException("Unexpected end of request content");
+                    }
+                    return actual;
+                }
+                else
+                {
+                    return ReadAsyncAwaited(task.AsTask());
+                }
+            }
+
+            private async Task<int> ReadAsyncAwaited(Task<int> task)
+            {
+                var actual = await task;
+                _inputLength -= actual;
                 if (actual == 0)
                 {
                     throw new InvalidDataException("Unexpected end of request content");
@@ -177,7 +173,6 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
                 return actual;
             }
         }
-
 
         /// <summary>
         ///   http://tools.ietf.org/html/rfc2616#section-3.6.1
@@ -193,8 +188,12 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
             {
                 RequestKeepAlive = keepAlive;
             }
+            public override ValueTask<int> ReadAsyncImplementation(ArraySegment<byte> buffer, CancellationToken cancellationToken)
+            {
+                return ReadAsyncAwaited(buffer, cancellationToken);
+            }
 
-            public override async Task<int> ReadAsyncImplementation(ArraySegment<byte> buffer, CancellationToken cancellationToken)
+            private async Task<int> ReadAsyncAwaited(ArraySegment<byte> buffer, CancellationToken cancellationToken)
             {
                 var input = _context.SocketInput;
 
