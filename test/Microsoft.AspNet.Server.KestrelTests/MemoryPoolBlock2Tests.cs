@@ -27,27 +27,27 @@ namespace Microsoft.AspNet.Server.KestrelTests
                     var vectorCh = new Vector<byte>(ch);
 
                     var hit = iterator;
-                    hit.Seek(ref vectorCh);
+                    hit.Seek(vectorCh);
                     Assert.Equal(ch, iterator.GetLength(hit));
 
                     hit = iterator;
-                    hit.Seek(ref vectorCh, ref vectorMaxValues);
+                    hit.Seek(vectorCh, vectorMaxValues);
                     Assert.Equal(ch, iterator.GetLength(hit));
 
                     hit = iterator;
-                    hit.Seek(ref vectorMaxValues, ref vectorCh);
+                    hit.Seek(vectorMaxValues, vectorCh);
                     Assert.Equal(ch, iterator.GetLength(hit));
 
                     hit = iterator;
-                    hit.Seek(ref vectorCh, ref vectorMaxValues, ref vectorMaxValues);
+                    hit.Seek(vectorCh, vectorMaxValues, vectorMaxValues);
                     Assert.Equal(ch, iterator.GetLength(hit));
 
                     hit = iterator;
-                    hit.Seek(ref vectorMaxValues, ref vectorCh, ref vectorMaxValues);
+                    hit.Seek(vectorMaxValues, vectorCh, vectorMaxValues);
                     Assert.Equal(ch, iterator.GetLength(hit));
 
                     hit = iterator;
-                    hit.Seek(ref vectorCh, ref vectorMaxValues, ref vectorMaxValues);
+                    hit.Seek(vectorCh, vectorMaxValues, vectorMaxValues);
                     Assert.Equal(ch, iterator.GetLength(hit));
                 }
             }
@@ -56,9 +56,6 @@ namespace Microsoft.AspNet.Server.KestrelTests
         [Fact]
         public void SeekWorksAcrossBlocks()
         {
-            Console.WriteLine($"Vector.IsHardwareAccelerated == {Vector.IsHardwareAccelerated}");
-            Console.WriteLine($"Vector<byte>.Count == {Vector<byte>.Count}");
-
             using (var pool = new MemoryPool2())
             {
                 var block1 = pool.Lease(256);
@@ -86,27 +83,27 @@ namespace Microsoft.AspNet.Server.KestrelTests
                     var vectorCh = new Vector<byte>(ch);
 
                     var hit = iterator;
-                    hit.Seek(ref vectorCh);
+                    hit.Seek(vectorCh);
                     Assert.Equal(ch, iterator.GetLength(hit));
 
                     hit = iterator;
-                    hit.Seek(ref vectorCh, ref vectorMaxValues);
+                    hit.Seek(vectorCh, vectorMaxValues);
                     Assert.Equal(ch, iterator.GetLength(hit));
 
                     hit = iterator;
-                    hit.Seek(ref vectorMaxValues, ref vectorCh);
+                    hit.Seek(vectorMaxValues, vectorCh);
                     Assert.Equal(ch, iterator.GetLength(hit));
 
                     hit = iterator;
-                    hit.Seek(ref vectorCh, ref vectorMaxValues, ref vectorMaxValues);
+                    hit.Seek(vectorCh, vectorMaxValues, vectorMaxValues);
                     Assert.Equal(ch, iterator.GetLength(hit));
 
                     hit = iterator;
-                    hit.Seek(ref vectorMaxValues, ref vectorCh, ref vectorMaxValues);
+                    hit.Seek(vectorMaxValues, vectorCh, vectorMaxValues);
                     Assert.Equal(ch, iterator.GetLength(hit));
 
                     hit = iterator;
-                    hit.Seek(ref vectorMaxValues, ref vectorMaxValues, ref vectorCh);
+                    hit.Seek(vectorMaxValues, vectorMaxValues, vectorCh);
                     Assert.Equal(ch, iterator.GetLength(hit));
                 }
             }
