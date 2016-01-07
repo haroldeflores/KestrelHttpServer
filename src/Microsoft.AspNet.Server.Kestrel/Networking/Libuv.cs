@@ -12,7 +12,12 @@ namespace Microsoft.AspNet.Server.Kestrel.Networking
         {
             IsWindows = PlatformApis.IsWindows;
 
-            var isDarwinMono = PlatformApis.IsDarwin && PlatformApis.IsMono;
+            var isDarwinMono =
+#if DNX451
+                IsWindows ? false : PlatformApis.IsDarwin;
+#else
+                false;
+#endif
 
             if (isDarwinMono)
             {
