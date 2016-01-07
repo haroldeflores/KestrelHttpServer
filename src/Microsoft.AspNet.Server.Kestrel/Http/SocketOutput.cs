@@ -83,19 +83,19 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
             bool socketShutdownSend = false,
             bool socketDisconnect = false)
         {
-            if (buffer.Count > 0)
-            {
-                var tail = ProducingStart();
-                tail.CopyFrom(buffer);
-                // We do our own accounting below
-                ProducingCompleteNoPreComplete(tail);
-            }
             TaskCompletionSource<object> tcs = null;
-
             var scheduleWrite = false;
 
             lock (_contextLock)
             {
+                if (buffer.Count > 0)
+                {
+                    var tail = ProducingStart();
+                    tail.CopyFrom(buffer);
+                    // We do our own accounting below
+                    ProducingCompleteNoPreComplete(tail);
+                }
+
                 if (_nextWriteContext == null)
                 {
                     if (_writeContextPool.Count > 0)
@@ -241,7 +241,7 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
                 var returningBlock = block;
                 block = returningBlock.Next;
 
-                returningBlock.Pool?.Return(returningBlock);
+                returningBlock.Pool.Return(returningBlock);
             }
         }
 
@@ -253,9 +253,9 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
         // This is called on the libuv event loop
         private void WriteAllPending()
         {
-            WriteContext writingContext;
+            WriteContext writingContext = null;
 
-            lock (_contextLock)
+            if (Monitor.TryEnter(_contextLock))
             {
                 _writePending = false;
 
@@ -264,13 +264,18 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
                     writingContext = _nextWriteContext;
                     _nextWriteContext = null;
                 }
-                else
-                {
-                    return;
-                }
+
+                Monitor.Exit(_contextLock);
+            }
+            else
+            {
+                ScheduleWrite();
             }
 
-            writingContext.DoWriteIfNeeded();
+            if (writingContext != null)
+            {
+                writingContext.DoWriteIfNeeded();
+            }
         }
 
         // This is called on the libuv event loop
@@ -341,13 +346,13 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
                     var returnBlock = block;
                     block = block.Next;
 
-                    returnBlock.Pool?.Return(returnBlock);
+                    returnBlock.Pool.Return(returnBlock);
                 }
 
                 // Only return the _tail if we aren't between ProducingStart/Complete calls
                 if (_lastStart.IsDefault)
                 {
-                    _tail.Pool?.Return(_tail);
+                    _tail.Pool.Return(_tail);
                 }
 
                 _head = null;
@@ -559,7 +564,7 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
                     block = block.Next;
 
                     returnBlock.Unpin();
-                    returnBlock.Pool?.Return(returnBlock);
+                    returnBlock.Pool.Return(returnBlock);
                 }
             }
 
