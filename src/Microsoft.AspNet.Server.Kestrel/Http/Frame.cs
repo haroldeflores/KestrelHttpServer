@@ -233,15 +233,6 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
             httpConnectionFeature.LocalIpAddress = _localEndPoint?.Address;
             httpConnectionFeature.LocalPort = _localEndPoint?.Port ?? 0;
 
-            if (_remoteEndPoint != null && _localEndPoint != null)
-            {
-                httpConnectionFeature.IsLocal = _remoteEndPoint.Address.Equals(_localEndPoint.Address);
-            }
-            else
-            {
-                httpConnectionFeature.IsLocal = false;
-            }
-
             _prepareRequest?.Invoke(this);
 
             _manuallySetRequestAbortToken = null;
@@ -421,7 +412,7 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
                 {
                     return;
                 }
-                WriteChunkedAsync(data, RequestAborted).GetAwaiter().GetResult();
+                WriteChunked(data);
             }
             else
             {
@@ -468,14 +459,19 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
             }
         }
 
-        private Task WriteChunkedAsync(ArraySegment<byte> data, CancellationToken cancellationToken)
+        private void WriteChunked(ArraySegment<byte> data)
         {
-            return SocketOutput.WriteAsync(data, immediate: false, chunk: true, cancellationToken: cancellationToken);
+            SocketOutput.Write(data, immediate: false, chunk: true);
         }
 
-        private Task WriteChunkedResponseSuffix()
+        private async Task WriteChunkedAsync(ArraySegment<byte> data, CancellationToken cancellationToken)
         {
-            return SocketOutput.WriteAsync(_endChunkedResponseBytes, immediate: true);
+            await SocketOutput.WriteAsync(data, immediate: false, chunk: true, cancellationToken: cancellationToken);
+        }
+
+        private void WriteChunkedResponseSuffix()
+        {
+            SocketOutput.Write(_endChunkedResponseBytes, immediate: true);
         }
 
         private static ArraySegment<byte> CreateAsciiByteArraySegment(string text)
@@ -566,36 +562,26 @@ namespace Microsoft.AspNet.Server.Kestrel.Http
                 return ProduceEndAwaited();
             }
 
-            return WriteSuffix();
+            WriteSuffix();
+
+            return TaskUtilities.CompletedTask;
         }
 
         private async Task ProduceEndAwaited()
         {
             await ProduceStart(immediate: true, appCompleted: true);
 
-            await WriteSuffix();
+            WriteSuffix();
         }
 
-        private Task WriteSuffix()
+        private void WriteSuffix()
         {
             // _autoChunk should be checked after we are sure ProduceStart() has been called
             // since ProduceStart() may set _autoChunk to true.
             if (_autoChunk)
             {
-                return WriteAutoChunkSuffixAwaited();
+                WriteChunkedResponseSuffix();
             }
-
-            if (_keepAlive)
-            {
-                ConnectionControl.End(ProduceEndType.ConnectionKeepAlive);
-            }
-
-            return TaskUtilities.CompletedTask;
-        }
-
-        private async Task WriteAutoChunkSuffixAwaited()
-        {
-            await WriteChunkedResponseSuffix();
 
             if (_keepAlive)
             {
