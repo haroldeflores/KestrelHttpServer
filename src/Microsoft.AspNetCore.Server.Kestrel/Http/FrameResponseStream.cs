@@ -5,7 +5,6 @@ using System;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
-using Microsoft.AspNet.Server.Kestrel.Infrastructure;
 
 namespace Microsoft.AspNetCore.Server.Kestrel.Http
 {
@@ -38,19 +37,16 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Http
 
         public override void Flush()
         {
-            ValidateState(CancellationToken.None);
+            ValidateState();
 
             _context.FrameControl.Flush();
         }
 
         public override Task FlushAsync(CancellationToken cancellationToken)
         {
-            var task = ValidateState(cancellationToken);
-            if (task == null)
-            {
-                return _context.FrameControl.FlushAsync(cancellationToken);
-            }
-            return task;
+            ValidateState();
+
+            return _context.FrameControl.FlushAsync(cancellationToken);
         }
 
         public override long Seek(long offset, SeekOrigin origin)
@@ -70,19 +66,16 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Http
 
         public override void Write(byte[] buffer, int offset, int count)
         {
-            ValidateState(CancellationToken.None);
+            ValidateState();
 
             _context.FrameControl.Write(new ArraySegment<byte>(buffer, offset, count));
         }
 
         public override Task WriteAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
         {
-            var task = ValidateState(cancellationToken);
-            if (task == null)
-            {
-                return _context.FrameControl.WriteAsync(new ArraySegment<byte>(buffer, offset, count), cancellationToken);
-            }
-            return task;
+            ValidateState();
+
+            return _context.FrameControl.WriteAsync(new ArraySegment<byte>(buffer, offset, count), cancellationToken);
         }
 
         public Stream StartAcceptingWrites()
@@ -119,33 +112,24 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Http
         public void Abort()
         {
             // We don't want to throw an ODE until the app func actually completes.
+            // If the request is aborted, we throw an IOException instead.
             if (_state != FrameStreamState.Closed)
             {
                 _state = FrameStreamState.Aborted;
             }
         }
 
-        private Task ValidateState(CancellationToken cancellationToken)
+        private void ValidateState()
         {
             switch (_state)
             {
                 case FrameStreamState.Open:
-                    if (cancellationToken.IsCancellationRequested)
-                    {
-                        return TaskUtilities.GetCancelledTask(cancellationToken);
-                    }
-                    break;
+                    return;
                 case FrameStreamState.Closed:
                     throw new ObjectDisposedException(nameof(FrameResponseStream));
                 case FrameStreamState.Aborted:
-                    if (cancellationToken.IsCancellationRequested)
-                    {
-                        // Aborted state only throws on write if cancellationToken requests it
-                        return TaskUtilities.GetCancelledTask(cancellationToken);
-                    }
-                    break;
+                    throw new IOException("The request has been aborted.");
             }
-            return null;
         }
     }
 }

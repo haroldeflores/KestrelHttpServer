@@ -5,7 +5,6 @@ using System;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
-using Microsoft.AspNet.Server.Kestrel.Infrastructure;
 
 namespace Microsoft.AspNetCore.Server.Kestrel.Http
 {
@@ -52,6 +51,8 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Http
 
         public override int Read(byte[] buffer, int offset, int count)
         {
+            ValidateState();
+
             // ValueTask uses .GetAwaiter().GetResult() if necessary
             return ReadAsync(buffer, offset, count).Result;
         }
@@ -59,7 +60,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Http
 #if NET451
         public override IAsyncResult BeginRead(byte[] buffer, int offset, int count, AsyncCallback callback, object state)
         {
-            ValidateState(CancellationToken.None);
+            ValidateState();
 
             var task = ReadAsync(buffer, offset, count, CancellationToken.None, state);
             if (callback != null)
@@ -76,7 +77,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Http
 
         private Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken, object state)
         {
-            ValidateState(cancellationToken);
+            ValidateState();
 
             var tcs = new TaskCompletionSource<int>(state);
             var task = _body.ReadAsync(new ArraySegment<byte>(buffer, offset, count), cancellationToken);
@@ -102,13 +103,10 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Http
 
         public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
         {
-            var task = ValidateState(cancellationToken);
-            if (task == null)
-            {
-                // Needs .AsTask to match Stream's Async method return types
-                return _body.ReadAsync(new ArraySegment<byte>(buffer, offset, count), cancellationToken).AsTask();
-            }
-            return task;
+            ValidateState();
+
+            // Needs .AsTask to match Stream's Async method return types
+            return _body.ReadAsync(new ArraySegment<byte>(buffer, offset, count), cancellationToken).AsTask();
         }
 
         public override void Write(byte[] buffer, int offset, int count)
@@ -151,29 +149,24 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Http
         public void Abort()
         {
             // We don't want to throw an ODE until the app func actually completes.
-            // If the request is aborted, we throw an TaskCanceledException instead.
+            // If the request is aborted, we throw an IOException instead.
             if (_state != FrameStreamState.Closed)
             {
                 _state = FrameStreamState.Aborted;
             }
         }
 
-        private Task<int> ValidateState(CancellationToken cancellationToken)
+        private void ValidateState()
         {
             switch (_state)
             {
                 case FrameStreamState.Open:
-                    if (cancellationToken.IsCancellationRequested)
-                    {
-                        return TaskUtilities.GetCancelledZeroTask();
-                    }
-                    break;
+                    return;
                 case FrameStreamState.Closed:
                     throw new ObjectDisposedException(nameof(FrameRequestStream));
                 case FrameStreamState.Aborted:
-                    return TaskUtilities.GetCancelledZeroTask();
+                    throw new IOException("The request has been aborted.");
             }
-            return null;
         }
     }
 }

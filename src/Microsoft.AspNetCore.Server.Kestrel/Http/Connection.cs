@@ -109,7 +109,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Http
             }
         }
 
-        public virtual void Abort()
+        public void Abort()
         {
             if (_frame != null)
             {
