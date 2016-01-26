@@ -4,7 +4,6 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
-using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Server.Kestrel.Infrastructure;
@@ -22,6 +21,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Http
         private const int _maxPooledWriteContexts = 32;
 
         private static readonly WaitCallback _returnBlocks = (state) => ReturnBlocks((MemoryPoolBlock2)state);
+        private static readonly Action<object> _connectionCancellation = (state) => ((SocketOutput)state).CancellationTriggered();
 
         private readonly KestrelThread _thread;
         private readonly UvStreamHandle _socket;
@@ -45,6 +45,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Http
         // The number of write operations that have been scheduled so far
         // but have not completed.
         private bool _writePending = false;
+        private bool _cancelled = false;
         private int _numBytesPreCompleted = 0;
         private Exception _lastWriteError;
         private WriteContext _nextWriteContext;
@@ -78,6 +79,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Http
 
         public Task WriteAsync(
             ArraySegment<byte> buffer,
+            CancellationToken cancellationToken,
             bool chunk = false,
             bool socketShutdownSend = false,
             bool socketDisconnect = false,
@@ -88,9 +90,21 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Http
 
             lock (_contextLock)
             {
+                if (_socket.IsClosed)
+                {
+                    _log.ConnectionDisconnectedWrite(_connectionId, buffer.Count, _lastWriteError);
+
+                    return TaskUtilities.CompletedTask;
+                }
+
                 if (buffer.Count > 0)
                 {
                     var tail = ProducingStart();
+                    if (tail.IsDefault)
+                    {
+                        return TaskUtilities.CompletedTask;
+                    }
+
                     if (chunk)
                     {
                         _numBytesPreCompleted += ChunkWriter.WriteBeginChunkBytes(ref tail, buffer.Count);
@@ -139,13 +153,36 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Http
                 }
                 else
                 {
-                    // immediate write, which is not eligable for instant completion above
-                    tcs = new TaskCompletionSource<object>(buffer.Count);
-                    _tasksPending.Enqueue(new WaitingTask() {
-                                            CompletionSource = tcs,
-                                            BytesToWrite = buffer.Count,
-                                            IsSync = isSync
-                                          });
+                    if (cancellationToken.CanBeCanceled)
+                    {
+                        if (cancellationToken.IsCancellationRequested)
+                        {
+                            _connection.Abort();
+                            _cancelled = true;
+                            return TaskUtilities.GetCancelledTask(cancellationToken);
+                        }
+                        else
+                        {
+                            // immediate write, which is not eligable for instant completion above
+                            tcs = new TaskCompletionSource<object>();
+                            _tasksPending.Enqueue(new WaitingTask()
+                            {
+                                CancellationToken = cancellationToken,
+                                CancellationRegistration = cancellationToken.Register(_connectionCancellation, this),
+                                BytesToWrite = buffer.Count,
+                                CompletionSource = tcs
+                            });
+                        }
+                    }
+                    else
+                    {
+                        tcs = new TaskCompletionSource<object>();
+                        _tasksPending.Enqueue(new WaitingTask() {
+                            IsSync = isSync,
+                            BytesToWrite = buffer.Count,
+                            CompletionSource = tcs
+                        });
+                    }
                 }
 
                 if (!_writePending)
@@ -170,11 +207,13 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Http
             {
                 case ProduceEndType.SocketShutdownSend:
                     WriteAsync(default(ArraySegment<byte>),
+                        default(CancellationToken),
                         socketShutdownSend: true,
                         socketDisconnect: false);
                     break;
                 case ProduceEndType.SocketDisconnect:
                     WriteAsync(default(ArraySegment<byte>),
+                        default(CancellationToken),
                         socketShutdownSend: false,
                         socketDisconnect: true);
                     break;
@@ -189,7 +228,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Http
 
                 if (_tail == null)
                 {
-                    throw new IOException("The socket has been closed.");
+                    return default(MemoryPoolIterator2);
                 }
 
                 _lastStart = new MemoryPoolIterator2(_tail, _tail.End);
@@ -242,6 +281,24 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Http
             }
         }
 
+        private void CancellationTriggered()
+        {
+            lock (_contextLock)
+            {
+                if (!_cancelled)
+                {
+                    // Abort the connection for any failed write
+                    // Queued on threadpool so get it in as first op.
+                    _connection.Abort();
+                    _cancelled = true;
+
+                    CompleteAllWrites();
+
+                    _log.ConnectionError(_connectionId, new TaskCanceledException("Write operation canceled. Aborting connection."));
+                }
+            }
+        }
+
         private static void ReturnBlocks(MemoryPoolBlock2 block)
         {
             while (block != null)
@@ -287,19 +344,20 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Http
         }
 
         // This may called on the libuv event loop
-        // This is always called with the _contextLock already acquired
         private void OnWriteCompleted(WriteContext writeContext)
         {
+            // Called inside _contextLock
             var bytesWritten = writeContext.ByteCount;
             var status = writeContext.WriteStatus;
             var error = writeContext.WriteError;
 
             if (error != null)
             {
-                _lastWriteError = new IOException(error.Message, error);
-
-                // Abort the connection for any failed write.
+                // Abort the connection for any failed write
+                // Queued on threadpool so get it in as first op.
                 _connection.Abort();
+                _cancelled = true;
+                _lastWriteError = error;
             }
 
             PoolWriteContext(writeContext);
@@ -308,43 +366,75 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Http
             // completed writes that we haven't triggered callbacks for yet.
             _numBytesPreCompleted -= bytesWritten;
 
+            if (error == null)
+            {
+                CompleteFinishedWrites(status);
+                _log.ConnectionWriteCallback(_connectionId, status);
+            }
+            else
+            {
+                CompleteAllWrites();
+                _log.ConnectionError(_connectionId, error);
+            }
+        }
+
+        private void CompleteNextWrite(ref int bytesLeftToBuffer)
+        {
+            // Called inside _contextLock
+            var waitingTask = _tasksPending.Dequeue();
+            var bytesToWrite = waitingTask.BytesToWrite;
+
+            _numBytesPreCompleted += bytesToWrite;
+            bytesLeftToBuffer -= bytesToWrite;
+
+            // Dispose registration if there is one
+            waitingTask.CancellationRegistration?.Dispose();
+
+            if (waitingTask.CancellationToken.IsCancellationRequested)
+            {
+                if (waitingTask.IsSync)
+                {
+                    waitingTask.CompletionSource.TrySetCanceled();
+                }
+                else
+                {
+                    _threadPool.Cancel(waitingTask.CompletionSource);
+                }
+            }
+            else
+            {
+                if (waitingTask.IsSync)
+                {
+                    waitingTask.CompletionSource.TrySetResult(null);
+                }
+                else
+                {
+                    _threadPool.Complete(waitingTask.CompletionSource);
+                }
+            }
+        }
+
+        private void CompleteFinishedWrites(int status)
+        {
+            // Called inside _contextLock
             // bytesLeftToBuffer can be greater than _maxBytesPreCompleted
             // This allows large writes to complete once they've actually finished.
             var bytesLeftToBuffer = _maxBytesPreCompleted - _numBytesPreCompleted;
             while (_tasksPending.Count > 0 &&
                    (_tasksPending.Peek().BytesToWrite) <= bytesLeftToBuffer)
             {
-                var waitingTask = _tasksPending.Dequeue();
-                var bytesToWrite = waitingTask.BytesToWrite;
-
-                _numBytesPreCompleted += bytesToWrite;
-                bytesLeftToBuffer -= bytesToWrite;
-
-                if (_lastWriteError == null)
-                {
-                    if (waitingTask.IsSync)
-                    {
-                        waitingTask.CompletionSource.TrySetResult(null);
-                    }
-                    else
-                    {
-                        _threadPool.Complete(waitingTask.CompletionSource);
-                    }
-                }
-                else
-                {
-                    if (waitingTask.IsSync)
-                    {
-                        waitingTask.CompletionSource.TrySetException(_lastWriteError);
-                    }
-                    else
-                    {
-                        _threadPool.Error(waitingTask.CompletionSource, _lastWriteError);
-                    }
-                }
+                CompleteNextWrite(ref bytesLeftToBuffer);
             }
+        }
 
-            _log.ConnectionWriteCallback(_connectionId, status);
+        private void CompleteAllWrites()
+        {
+            // Called inside _contextLock
+            var bytesLeftToBuffer = _maxBytesPreCompleted - _numBytesPreCompleted;
+            while (_tasksPending.Count > 0)
+            {
+                CompleteNextWrite(ref bytesLeftToBuffer);
+            }
         }
 
         // This is called on the libuv event loop
@@ -374,7 +464,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Http
 
         private void PoolWriteContext(WriteContext writeContext)
         {
-            // called inside _contextLock
+            // Called inside _contextLock
             if (_writeContextPool.Count < _maxPooledWriteContexts)
             {
                 writeContext.Reset();
@@ -384,12 +474,23 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Http
 
         void ISocketOutput.Write(ArraySegment<byte> buffer, bool chunk)
         {
-            WriteAsync(buffer, chunk, isSync: true).GetAwaiter().GetResult();
+            WriteAsync(buffer, CancellationToken.None, chunk, isSync: true).GetAwaiter().GetResult();
         }
 
         Task ISocketOutput.WriteAsync(ArraySegment<byte> buffer, bool chunk, CancellationToken cancellationToken)
         {
-            return WriteAsync(buffer, chunk);
+            if (cancellationToken.IsCancellationRequested)
+            {
+                _connection.Abort();
+                _cancelled = true;
+                return TaskUtilities.GetCancelledTask(cancellationToken);
+            }
+            else if (_cancelled)
+            {
+                return TaskUtilities.CompletedTask;
+            }
+
+            return WriteAsync(buffer, cancellationToken, chunk);
         }
 
         private static void BytesBetween(MemoryPoolIterator2 start, MemoryPoolIterator2 end, out int bytes, out int buffers)
@@ -640,6 +741,8 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Http
         {
             public bool IsSync;
             public int BytesToWrite;
+            public CancellationToken CancellationToken;
+            public IDisposable CancellationRegistration;
             public TaskCompletionSource<object> CompletionSource;
         }
     }
