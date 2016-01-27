@@ -61,7 +61,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Http
             }
 
             // Don't initialize _frame until SocketInput and SocketOutput are set to their final values.
-            if (ConnectionFilter == null)
+            if (ServerInformation.ConnectionFilter == null)
             {
                 SocketInput = _rawSocketInput;
                 SocketOutput = _rawSocketOutput;
@@ -81,7 +81,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Http
 
                 try
                 {
-                    ConnectionFilter.OnConnectionAsync(_filterContext).ContinueWith((task, state) =>
+                    ServerInformation.ConnectionFilter.OnConnectionAsync(_filterContext).ContinueWith((task, state) =>
                     {
                         var connection = (Connection)state;
 
@@ -120,6 +120,18 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Http
                     var connection = (Connection)state;
                     connection._frame.Abort();
                 }, this);
+            }
+        }
+
+        public void OnSocketClosed()
+        {
+            _rawSocketInput.Dispose();
+
+            // If a connection filter was applied there will be two SocketInputs.
+            // If a connection filter failed, SocketInput will be null.
+            if (SocketInput != null && SocketInput != _rawSocketInput)
+            {
+                SocketInput.Dispose();
             }
         }
 
