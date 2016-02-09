@@ -5,7 +5,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Http
 {
     public enum ProduceEndType
     {
-        SocketShutdownSend,
+        SocketShutdown,
         SocketDisconnect,
         ConnectionKeepAlive,
     }
