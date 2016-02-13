@@ -12,14 +12,9 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Networking
         {
             IsWindows = PlatformApis.IsWindows;
 
-            var isDnxDarwinMono =
-#if NET451
-                PlatformApis.IsDarwin && PlatformApis.IsMono && AppDomain.CurrentDomain.GetData("DNX_SERVICEPROVIDER") != null;
-#else
-                false;
-#endif
+            var isDarwinMono = PlatformApis.IsDarwin && PlatformApis.IsMono;
 
-            if (isDnxDarwinMono)
+            if (isDarwinMono)
             {
                 _uv_loop_init = NativeDarwinMonoMethods.uv_loop_init;
                 _uv_loop_close = NativeDarwinMonoMethods.uv_loop_close;
