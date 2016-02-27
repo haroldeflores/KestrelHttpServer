@@ -18,20 +18,17 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
         {
             var trace = new KestrelTrace(new TestKestrelTrace());
             var ltp = new LoggingThreadPool(trace);
-            var context = new FrameContext()
+            FrameContext = new FrameContext
             {
-                DateHeaderValueManager = new DateHeaderValueManager(),
-                ServerAddress = ServerAddress.FromUrl("http://localhost:5000"),
                 ConnectionControl = this,
                 FrameControl = this
             };
-            FrameContext = new Frame<object>(null, context);
 
             _memoryPool = new MemoryPool2();
             FrameContext.SocketInput = new SocketInput(_memoryPool, ltp);
         }
 
-        public Frame FrameContext { get; set; }
+        public FrameContext FrameContext { get; set; }
 
         public void Add(string text, bool fin = false)
         {
