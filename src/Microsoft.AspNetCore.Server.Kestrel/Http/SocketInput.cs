@@ -28,7 +28,6 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Http
         private MemoryPoolBlock _pinned;
 
         private int _consumingState;
-        private object _sync = new object();
 
         public SocketInput(MemoryPool memory, IThreadPool threadPool)
         {
@@ -59,70 +58,64 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Http
 
         public void IncomingData(byte[] buffer, int offset, int count)
         {
-            lock (_sync)
+            if (count > 0)
             {
-                if (count > 0)
+                if (_tail == null)
                 {
-                    if (_tail == null)
-                    {
-                        _tail = _memory.Lease();
-                    }
-
-                    var iterator = new MemoryPoolIterator(_tail, _tail.End);
-                    iterator.CopyFrom(buffer, offset, count);
-
-                    if (_head == null)
-                    {
-                        _head = _tail;
-                    }
-
-                    _tail = iterator.Block;
-                }
-                else
-                {
-                    RemoteIntakeFin = true;
+                    _tail = _memory.Lease();
                 }
 
-                Complete();
+                var iterator = new MemoryPoolIterator(_tail, _tail.End);
+                iterator.CopyFrom(buffer, offset, count);
+
+                if (_head == null)
+                {
+                    _head = _tail;
+                }
+
+                _tail = iterator.Block;
             }
+            else
+            {
+                RemoteIntakeFin = true;
+            }
+
+            Complete();
         }
 
         public void IncomingComplete(int count, Exception error)
         {
-            lock (_sync)
+            if (_pinned != null)
             {
-                if (_pinned != null)
+                _pinned.End += count;
+
+                if (_head == null)
                 {
-                    _pinned.End += count;
-
-                    if (_head == null)
-                    {
-                        _head = _tail = _pinned;
-                    }
-                    else if (_tail == _pinned)
-                    {
-                        // NO-OP: this was a read into unoccupied tail-space
-                    }
-                    else
-                    {
-                        _tail.Next = _pinned;
-                        _tail = _pinned;
-                    }
-
-                    _pinned = null;
+                    _head = _tail = _pinned;
+                }
+                else if (_tail == _pinned)
+                {
+                    // NO-OP: this was a read into unoccupied tail-space
+                }
+                else
+                {
+                    _tail.Next = _pinned;
+                    _tail = _pinned;
                 }
 
-                if (count == 0)
-                {
-                    RemoteIntakeFin = true;
-                }
-                if (error != null)
-                {
-                    _awaitableError = error;
-                }
-
-                Complete();
+                _pinned = null;
             }
+
+            if (count == 0)
+            {
+                RemoteIntakeFin = true;
+            }
+            if (error != null)
+            {
+                _awaitableError = error;
+            }
+
+            Complete();
         }
 
         public void IncomingDeferred()
@@ -169,43 +162,40 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Http
             MemoryPoolIterator consumed,
             MemoryPoolIterator examined)
         {
-            lock (_sync)
+            MemoryPoolBlock returnStart = null;
+            MemoryPoolBlock returnEnd = null;
+
+            if (!consumed.IsDefault)
             {
-                MemoryPoolBlock returnStart = null;
-                MemoryPoolBlock returnEnd = null;
+                returnStart = _head;
+                returnEnd = consumed.Block;
+                _head = consumed.Block;
+                _head.Start = consumed.Index;
+            }
 
-                if (!consumed.IsDefault)
-                {
-                    returnStart = _head;
-                    returnEnd = consumed.Block;
-                    _head = consumed.Block;
-                    _head.Start = consumed.Index;
-                }
+            if (!examined.IsDefault &&
+                examined.IsEnd &&
+                RemoteIntakeFin == false &&
+                _awaitableError == null)
+            {
+                _manualResetEvent.Reset();
 
-                if (!examined.IsDefault &&
-                    examined.IsEnd &&
-                    RemoteIntakeFin == false &&
-                    _awaitableError == null)
-                {
-                    _manualResetEvent.Reset();
+                Interlocked.CompareExchange(
+                    ref _awaitableState,
+                    _awaitableIsNotCompleted,
+                    _awaitableIsCompleted);
+            }
 
-                    Interlocked.CompareExchange(
-                        ref _awaitableState,
-                        _awaitableIsNotCompleted,
-                        _awaitableIsCompleted);
-                }
+            while (returnStart != returnEnd)
+            {
+                var returnBlock = returnStart;
+                returnStart = returnStart.Next;
+                returnBlock.Pool.Return(returnBlock);
+            }
 
-                while (returnStart != returnEnd)
-                {
-                    var returnBlock = returnStart;
-                    returnStart = returnStart.Next;
-                    returnBlock.Pool.Return(returnBlock);
-                }
-
-                if (Interlocked.CompareExchange(ref _consumingState, 0, 1) != 1)
-                {
-                    throw new InvalidOperationException("No ongoing consuming operation to complete.");
-                }
+            if (Interlocked.CompareExchange(ref _consumingState, 0, 1) != 1)
+            {
+                throw new InvalidOperationException("No ongoing consuming operation to complete.");
             }
         }
 
