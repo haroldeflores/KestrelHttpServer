@@ -68,9 +68,10 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
 
         private async Task TestPathBase(string registerPathBase, string requestPath, string expectedPathBase, string expectedPath)
         {
+            var port = PortManager.GetPort();
             var config = new ConfigurationBuilder().AddInMemoryCollection(
                 new Dictionary<string, string> {
-                    { "server.urls", $"http://localhost:0{registerPathBase}" }
+                    { "server.urls", $"http://localhost:{port}{registerPathBase}" }
                 }).Build();
 
             var builder = new WebHostBuilder()
@@ -94,7 +95,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
 
                 using (var client = new HttpClient())
                 {
-                    var response = await client.GetAsync($"http://localhost:{host.GetPort()}{requestPath}");
+                    var response = await client.GetAsync($"http://localhost:{port}{requestPath}");
                     response.EnsureSuccessStatusCode();
 
                     var responseText = await response.Content.ReadAsStringAsync();

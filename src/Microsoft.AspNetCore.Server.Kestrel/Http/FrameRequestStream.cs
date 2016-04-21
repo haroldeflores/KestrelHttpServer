@@ -19,51 +19,35 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Http
             _state = FrameStreamState.Closed;
         }
 
-        public override bool CanRead => true;
+        public override bool CanRead { get { return true; } }
 
-        public override bool CanSeek => false;
+        public override bool CanSeek { get { return false; } }
 
-        public override bool CanWrite => false;
+        public override bool CanWrite { get { return false; } }
 
         public override long Length
         {
             get
             {
-                throw new NotSupportedException();
+                throw new NotImplementedException();
             }
         }
 
-        public override long Position
-        {
-            get
-            {
-                throw new NotSupportedException();
-            }
-            set
-            {
-                throw new NotSupportedException();
-            }
-        }
+        public override long Position { get; set; }
 
         public override void Flush()
         {
-            // No-op.
-        }
-
-        public override Task FlushAsync(CancellationToken cancellationToken)
-        {
-            // No-op.
-            return TaskUtilities.CompletedTask;
+            throw new NotImplementedException();
         }
 
         public override long Seek(long offset, SeekOrigin origin)
         {
-            throw new NotSupportedException();
+            throw new NotImplementedException();
         }
 
         public override void SetLength(long value)
         {
-            throw new NotSupportedException();
+            throw new NotImplementedException();
         }
 
         public override int Read(byte[] buffer, int offset, int count)
@@ -129,7 +113,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Http
 
         public override void Write(byte[] buffer, int offset, int count)
         {
-            throw new NotSupportedException();
+            throw new NotImplementedException();
         }
 
         public Stream StartAcceptingReads(MessageBody body)
@@ -181,7 +165,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Http
                 case FrameStreamState.Open:
                     if (cancellationToken.IsCancellationRequested)
                     {
-                        return TaskUtilities.GetCancelledZeroTask(cancellationToken);
+                        return TaskUtilities.GetCancelledZeroTask();
                     }
                     break;
                 case FrameStreamState.Closed:

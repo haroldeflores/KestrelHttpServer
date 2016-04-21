@@ -64,11 +64,11 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
 
                 var writeRequest = new UvWriteReq(new KestrelTrace(new TestKestrelTrace()));
                 writeRequest.Init(loop);
-
-                var pool = new MemoryPool();
-                var block = pool.Lease();
-                block.GetIterator().CopyFrom(new ArraySegment<byte>(new byte[] { 1, 2, 3, 4 }));
-
+                var block = MemoryPoolBlock.Create(
+                    new ArraySegment<byte>(new byte[] { 1, 2, 3, 4 }),
+                    dataPtr: IntPtr.Zero,
+                    pool: null,
+                    slab: null);
                 var start = new MemoryPoolIterator(block, 0);
                 var end = new MemoryPoolIterator(block, block.Data.Count);
                 writeRequest.Write(
@@ -81,8 +81,7 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
                         writeRequest.Dispose();
                         serverConnectionPipe.Dispose();
                         serverListenPipe.Dispose();
-                        pool.Return(block);
-                        pool.Dispose();
+                        block.Unpin();
                     },
                     null);
 
@@ -128,6 +127,7 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
         {
             var pipeName = @"\\.\pipe\ServerPipeDispatchConnections" + Guid.NewGuid().ToString("n");
 
+            var port = TestServer.GetNextPort();
             var loop = new UvLoopHandle(_logger);
             loop.Init(_uv);
 
@@ -157,9 +157,8 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
 
             var serverListenTcp = new UvTcpHandle(_logger);
             serverListenTcp.Init(loop, (a, b) => { });
-            var address = ServerAddress.FromUrl($"http://localhost:0/");
+            var address = ServerAddress.FromUrl($"http://localhost:{port}/");
             serverListenTcp.Bind(address);
-            var port = serverListenTcp.GetSockIPEndPoint().Port;
             serverListenTcp.Listen(128, (_1, status, error, _2) =>
             {
                 var serverConnectionTcp = new UvTcpHandle(_logger);

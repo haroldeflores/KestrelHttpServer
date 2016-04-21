@@ -29,21 +29,11 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Http
         {
             get
             {
-                throw new NotSupportedException();
+                throw new NotImplementedException();
             }
         }
 
-        public override long Position
-        {
-            get
-            {
-                throw new NotSupportedException();
-            }
-            set
-            {
-                throw new NotSupportedException();
-            }
-        }
+        public override long Position { get; set; }
 
         public override void Flush()
         {
@@ -64,17 +54,17 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Http
 
         public override long Seek(long offset, SeekOrigin origin)
         {
-            throw new NotSupportedException();
+            throw new NotImplementedException();
         }
 
         public override void SetLength(long value)
         {
-            throw new NotSupportedException();
+            throw new NotImplementedException();
         }
 
         public override int Read(byte[] buffer, int offset, int count)
         {
-            throw new NotSupportedException();
+            throw new NotImplementedException();
         }
 
         public override void Write(byte[] buffer, int offset, int count)
