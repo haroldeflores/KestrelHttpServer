@@ -17,7 +17,7 @@
         }
       },
       "imports": [
-        "portable-dnxcore50+net45+win8+wp8+wpa81"
+        "dnxcore50"
       ]
     }
   },
