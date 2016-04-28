@@ -31,7 +31,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Http
         private ConnectionFilterContext _filterContext;
         private LibuvStream _libuvStream;
         private FilteredStreamAdapter _filteredStreamAdapter;
-        private Task _readInputTask;
+        private Task _readInputContinuation;
 
         private readonly SocketInput _rawSocketInput;
         private readonly SocketOutput _rawSocketOutput;
@@ -39,8 +39,6 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Http
         private readonly object _stateLock = new object();
         private ConnectionState _connectionState;
         private TaskCompletionSource<object> _socketClosedTcs;
-
-        bool _eConnResetChecked = false;
 
         public Connection(ListenerContext context, UvStreamHandle socket) : base(context)
         {
@@ -183,7 +181,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Http
             {
                 _filteredStreamAdapter.Abort();
                 _rawSocketInput.IncomingFin();
-                _readInputTask.ContinueWith((task, state) =>
+                _readInputContinuation.ContinueWith((task, state) =>
                 {
                     ((Connection)state)._filterContext.Connection.Dispose();
                     ((Connection)state)._filteredStreamAdapter.Dispose();
@@ -223,7 +221,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Http
                         SocketInput = _filteredStreamAdapter.SocketInput;
                         SocketOutput = _filteredStreamAdapter.SocketOutput;
 
-                        _readInputTask = _filteredStreamAdapter.ReadInputAsync();
+                        _readInputContinuation = _filteredStreamAdapter.ReadInputAsync();
                     }
                     else
                     {
@@ -272,12 +270,6 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Http
                 // We need to clean up whatever was allocated by OnAlloc.
                 _rawSocketInput.IncomingDeferred();
                 return;
-            }
-
-            if (!_eConnResetChecked && !Constants.ECONNRESET.HasValue)
-            {
-                Log.LogWarning("Unable to determine ECONNRESET value on this platform.");
-                _eConnResetChecked = true;
             }
 
             var normalRead = status > 0;
