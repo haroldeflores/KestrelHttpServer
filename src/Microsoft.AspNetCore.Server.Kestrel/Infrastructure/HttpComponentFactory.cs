@@ -78,8 +78,9 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Infrastructure
 
         public void Initialize(DateHeaderValueManager dateValueManager)
         {
-            var dateHeaderValues = dateValueManager.GetDateHeaderValues();
-            ResponseHeaders.SetRawDate(dateHeaderValues.String, dateHeaderValues.Bytes);
+            ResponseHeaders.SetRawDate(
+                dateValueManager.GetDateHeaderValue(),
+                dateValueManager.GetDateHeaderValueBytes());
             ResponseHeaders.SetRawServer("Kestrel", BytesServer);
         }
 
