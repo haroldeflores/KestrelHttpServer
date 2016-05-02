@@ -116,7 +116,9 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Infrastructure
 
                     if (following > 0)
                     {
-                            var input = block.DataFixedPtr + inputOffset;
+                        fixed (byte* blockStart = block.Array)
+                        {
+                            var input = blockStart + inputOffset;
                             var i = 0;
                             while (i < following - 11)
                             {
@@ -165,8 +167,9 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Infrastructure
                                 output++;
                                 input++;
                             }
-
+                        
                             remaining -= following;
+                        }
                     }
 
                     if (remaining == 0)

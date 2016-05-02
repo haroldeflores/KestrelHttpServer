@@ -26,15 +26,12 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Infrastructure
 #endif
         }
 
-        public static Task<int> GetCancelledZeroTask(CancellationToken cancellationToken = default(CancellationToken))
+        public static Task<int> GetCancelledZeroTask()
         {
-#if NETSTANDARD1_3
-            return Task.FromCanceled<int>(cancellationToken);
-#else
+            // Task<int>.FromCanceled doesn't return Task<int>
             var tcs = new TaskCompletionSource<int>();
             tcs.TrySetCanceled();
             return tcs.Task;
-#endif
         }
     }
 }
