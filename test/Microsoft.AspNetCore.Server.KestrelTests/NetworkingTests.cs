@@ -76,9 +76,9 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
             loop.Init(_uv);
             var tcp = new UvTcpHandle(_logger);
             tcp.Init(loop, (a, b) => { });
-            var address = ServerAddress.FromUrl($"http://localhost:0/");
+            var port = TestServer.GetNextPort();
+            var address = ServerAddress.FromUrl($"http://localhost:{port}/");
             tcp.Bind(address);
-            var port = tcp.GetSockIPEndPoint().Port;
             tcp.Listen(10, (stream, status, error, state) =>
             {
                 var tcp2 = new UvTcpHandle(_logger);
@@ -105,9 +105,9 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
             loop.Init(_uv);
             var tcp = new UvTcpHandle(_logger);
             tcp.Init(loop, (a, b) => { });
-            var address = ServerAddress.FromUrl($"http://localhost:0/");
+            var port = TestServer.GetNextPort();
+            var address = ServerAddress.FromUrl($"http://localhost:{port}/");
             tcp.Bind(address);
-            var port = tcp.GetSockIPEndPoint().Port;
             tcp.Listen(10, (_, status, error, state) =>
             {
                 var tcp2 = new UvTcpHandle(_logger);
@@ -155,9 +155,9 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
             loop.Init(_uv);
             var tcp = new UvTcpHandle(_logger);
             tcp.Init(loop, (a, b) => { });
-            var address = ServerAddress.FromUrl($"http://localhost:0/");
+            var port = TestServer.GetNextPort();
+            var address = ServerAddress.FromUrl($"http://localhost:{port}/");
             tcp.Bind(address);
-            var port = tcp.GetSockIPEndPoint().Port;
             tcp.Listen(10, (_, status, error, state) =>
             {
                 var tcp2 = new UvTcpHandle(_logger);
@@ -177,10 +177,12 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
                             for (var x = 0; x < 2; x++)
                             {
                                 var req = new UvWriteReq(new KestrelTrace(new TestKestrelTrace()));
-                                req.Init(loop); var pool = new MemoryPool();
-                                var block = pool.Lease();
-                                block.GetIterator().CopyFrom(new ArraySegment<byte>(new byte[] { 65, 66, 67, 68, 69 }));
-
+                                req.Init(loop);
+                                var block = MemoryPoolBlock.Create(
+                                    new ArraySegment<byte>(new byte[] { 65, 66, 67, 68, 69 }),
+                                    dataPtr: IntPtr.Zero,
+                                    pool: null,
+                                    slab: null);
                                 var start = new MemoryPoolIterator(block, 0);
                                 var end = new MemoryPoolIterator(block, block.Data.Count);
                                 req.Write(
@@ -190,8 +192,7 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
                                     1,
                                     (_1, _2, _3, _4) =>
                                     {
-                                        pool.Return(block);
-                                        pool.Dispose();
+                                        block.Unpin();
                                     },
                                     null);
                             }
