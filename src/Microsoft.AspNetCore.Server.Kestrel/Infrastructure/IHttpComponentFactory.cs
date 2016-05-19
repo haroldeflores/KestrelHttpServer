@@ -9,7 +9,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Infrastructure
     {
         KestrelServerOptions ServerOptions { get; set; }
 
-        Streams CreateStreams(IFrameControl frameControl);
+        Streams CreateStreams(FrameContext owner);
 
         void DisposeStreams(Streams streams);
 

@@ -11,7 +11,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Http
 {
     class FrameResponseStream : Stream
     {
-        private IFrameControl _frameControl;
+        private FrameContext _context;
         private FrameStreamState _state;
 
         public FrameResponseStream()
@@ -49,7 +49,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Http
         {
             ValidateState(default(CancellationToken));
 
-            _frameControl.Flush();
+            _context.FrameControl.Flush();
         }
 
         public override Task FlushAsync(CancellationToken cancellationToken)
@@ -57,7 +57,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Http
             var task = ValidateState(cancellationToken);
             if (task == null)
             {
-                return _frameControl.FlushAsync(cancellationToken);
+                return _context.FrameControl.FlushAsync(cancellationToken);
             }
             return task;
         }
@@ -81,7 +81,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Http
         {
             ValidateState(default(CancellationToken));
 
-            _frameControl.Write(new ArraySegment<byte>(buffer, offset, count));
+            _context.FrameControl.Write(new ArraySegment<byte>(buffer, offset, count));
         }
 
         public override Task WriteAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
@@ -89,7 +89,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Http
             var task = ValidateState(cancellationToken);
             if (task == null)
             {
-                return _frameControl.WriteAsync(new ArraySegment<byte>(buffer, offset, count), cancellationToken);
+                return _context.FrameControl.WriteAsync(new ArraySegment<byte>(buffer, offset, count), cancellationToken);
             }
             return task;
         }
@@ -134,14 +134,14 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Http
             }
         }
 
-        public void Initialize(IFrameControl frameControl)
+        public void Initialize(FrameContext context)
         {
-            _frameControl = frameControl;
+            _context = context;
         }
 
         public void Uninitialize()
         {
-            _frameControl = null;
+            _context = null;
             _state = FrameStreamState.Closed;
         }
 

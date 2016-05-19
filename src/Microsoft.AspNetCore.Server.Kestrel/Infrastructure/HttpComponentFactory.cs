@@ -20,7 +20,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Infrastructure
             ServerOptions = serverOptions;
         }
 
-        public Streams CreateStreams(IFrameControl frameControl)
+        public Streams CreateStreams(FrameContext owner)
         {
             Streams streams;
 
@@ -29,7 +29,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Infrastructure
                 streams = new Streams();
             }
 
-            streams.Initialize(frameControl);
+            streams.Initialize(owner);
 
             return streams;
         }
@@ -103,9 +103,9 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Infrastructure
             DuplexStream = new FrameDuplexStream(RequestBody, ResponseBody);
         }
 
-        public void Initialize(IFrameControl frameControl)
+        public void Initialize(FrameContext renter)
         {
-            ResponseBody.Initialize(frameControl);
+            ResponseBody.Initialize(renter);
         }
 
         public void Uninitialize()
