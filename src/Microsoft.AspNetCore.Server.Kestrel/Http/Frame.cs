@@ -20,9 +20,8 @@ using Microsoft.Extensions.Primitives;
 
 namespace Microsoft.AspNetCore.Server.Kestrel.Http
 {
-    public abstract partial class Frame : FrameContext, IFrameControl
+    public abstract partial class Frame : ConnectionContext, IFrameControl
     {
-        private static readonly Encoding _ascii = Encoding.ASCII;
         private static readonly ArraySegment<byte> _endChunkedResponseBytes = CreateAsciiByteArraySegment("0\r\n\r\n");
         private static readonly ArraySegment<byte> _continueBytes = CreateAsciiByteArraySegment("HTTP/1.1 100 Continue\r\n\r\n");
         private static readonly ArraySegment<byte> _emptyData = new ArraySegment<byte>(new byte[0]);
@@ -32,7 +31,6 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Http
         private static readonly byte[] _bytesTransferEncodingChunked = Encoding.ASCII.GetBytes("\r\nTransfer-Encoding: chunked");
         private static readonly byte[] _bytesHttpVersion11 = Encoding.ASCII.GetBytes("HTTP/1.1 ");
         private static readonly byte[] _bytesContentLengthZero = Encoding.ASCII.GetBytes("\r\nContent-Length: 0");
-        private static readonly byte[] _bytesSpace = Encoding.ASCII.GetBytes(" ");
         private static readonly byte[] _bytesEndHeaders = Encoding.ASCII.GetBytes("\r\n\r\n");
 
         private static Vector<byte> _vectorCRs = new Vector<byte>((byte)'\r');
@@ -52,7 +50,6 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Http
 
         protected List<KeyValuePair<Func<object, Task>, object>> _onCompleted;
 
-        private bool _requestProcessingStarted;
         private Task _requestProcessingTask;
         protected volatile bool _requestProcessingStopping; // volatile, see: https://msdn.microsoft.com/en-us/library/x13ttww7.aspx
         protected int _requestAborted;
@@ -274,17 +271,13 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Http
         /// </summary>
         public void Start()
         {
-            if (!_requestProcessingStarted)
-            {
-                _requestProcessingStarted = true;
-                _requestProcessingTask =
-                    Task.Factory.StartNew(
-                        (o) => ((Frame)o).RequestProcessingAsync(),
-                        this,
-                        default(CancellationToken),
-                        TaskCreationOptions.DenyChildAttach,
-                        TaskScheduler.Default);
-            }
+            _requestProcessingTask =
+                Task.Factory.StartNew(
+                    (o) => ((Frame)o).RequestProcessingAsync(),
+                    this,
+                    default(CancellationToken),
+                    TaskCreationOptions.DenyChildAttach,
+                    TaskScheduler.Default);
         }
 
         /// <summary>
