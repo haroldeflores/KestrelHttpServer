@@ -610,9 +610,14 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Http
                     var responseHeaders = _frameHeaders.ResponseHeaders;
                     responseHeaders.Reset();
                     var dateHeaderValues = DateHeaderValueManager.GetDateHeaderValues();
+
                     responseHeaders.SetRawDate(dateHeaderValues.String, dateHeaderValues.Bytes);
-                    responseHeaders.SetRawServer("Kestrel", Headers.BytesServer);
                     responseHeaders.SetRawContentLength("0", _bytesContentLengthZero);
+
+                    if (ServerOptions.AddServerHeader)
+                    {
+                        responseHeaders.SetRawServer(Constants.ServerName, Headers.BytesServer);
+                    }
 
                     ResponseHeaders = responseHeaders;
                 }
@@ -670,17 +675,14 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Http
             var responseHeaders = _frameHeaders.ResponseHeaders;
             responseHeaders.SetReadOnly();
 
-            var hasConnection = responseHeaders.HasConnection;
-
             var end = SocketOutput.ProducingStart();
-            if (_keepAlive && hasConnection)
+            if (_keepAlive)
             {
                 foreach (var connectionValue in responseHeaders.HeaderConnection)
                 {
                     if (connectionValue.IndexOf("close", StringComparison.OrdinalIgnoreCase) != -1)
                     {
                         _keepAlive = false;
-                        break;
                     }
                 }
             }
@@ -719,11 +721,11 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Http
                 }
             }
 
-            if (!_keepAlive && !hasConnection && _httpVersion != HttpVersionType.Http10)
+            if (!_keepAlive && !responseHeaders.HasConnection && _httpVersion != HttpVersionType.Http10)
             {
                 responseHeaders.SetRawConnection("close", _bytesConnectionClose);
             }
-            else if (_keepAlive && !hasConnection && _httpVersion == HttpVersionType.Http10)
+            else if (_keepAlive && !responseHeaders.HasConnection && _httpVersion == HttpVersionType.Http10)
             {
                 responseHeaders.SetRawConnection("keep-alive", _bytesConnectionKeepAlive);
             }
