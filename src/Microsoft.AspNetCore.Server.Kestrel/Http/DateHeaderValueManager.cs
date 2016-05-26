@@ -32,24 +32,22 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Http
         /// Initializes a new instance of the <see cref="DateHeaderValueManager"/> class.
         /// </summary>
         public DateHeaderValueManager()
-            : this(systemClock: new SystemClock())
+            : this(
+                  systemClock: new SystemClock(),
+                  timeWithoutRequestsUntilIdle: TimeSpan.FromSeconds(10),
+                  timerInterval: TimeSpan.FromSeconds(1))
         {
         }
 
         // Internal for testing
         internal DateHeaderValueManager(
             ISystemClock systemClock,
-            TimeSpan? timeWithoutRequestsUntilIdle = null,
-            TimeSpan? timerInterval = null)
+            TimeSpan timeWithoutRequestsUntilIdle,
+            TimeSpan timerInterval)
         {
-            if (systemClock == null)
-            {
-                throw new ArgumentNullException(nameof(systemClock));
-            }
-
             _systemClock = systemClock;
-            _timeWithoutRequestsUntilIdle = timeWithoutRequestsUntilIdle ?? TimeSpan.FromSeconds(10);
-            _timerInterval = timerInterval ?? TimeSpan.FromSeconds(1);
+            _timeWithoutRequestsUntilIdle = timeWithoutRequestsUntilIdle;
+            _timerInterval = timerInterval;
             _dateValueTimer = new Timer(TimerLoop, state: null, dueTime: Timeout.Infinite, period: Timeout.Infinite);
         }
 
