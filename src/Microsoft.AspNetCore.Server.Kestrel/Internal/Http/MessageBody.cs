@@ -239,7 +239,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
                 {
                     while (_mode == Mode.Prefix)
                     {
-                        var fin = input.CheckFinOrThrow();
+                        var fin = input.RemoteIntakeFin;
 
                         ParseChunkedPrefix(input);
 
@@ -257,7 +257,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
 
                     while (_mode == Mode.Extension)
                     {
-                        var fin = input.CheckFinOrThrow();
+                        var fin = input.RemoteIntakeFin;
 
                         ParseExtension(input);
 
@@ -275,7 +275,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
 
                     while (_mode == Mode.Data)
                     {
-                        var fin = input.CheckFinOrThrow();
+                        var fin = input.RemoteIntakeFin;
 
                         int actual = ReadChunkedData(input, buffer.Array, buffer.Offset, buffer.Count);
 
@@ -297,7 +297,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
 
                     while (_mode == Mode.Suffix)
                     {
-                        var fin = input.CheckFinOrThrow();
+                        var fin = input.RemoteIntakeFin;
 
                         ParseChunkedSuffix(input);
 
@@ -317,7 +317,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
                 // Chunks finished, parse trailers
                 while (_mode == Mode.Trailer)
                 {
-                    var fin = input.CheckFinOrThrow();
+                    var fin = input.RemoteIntakeFin;
 
                     ParseChunkedTrailer(input);
 
@@ -337,7 +337,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
                 {
                     while (!_context.TakeMessageHeaders(input, _requestHeaders))
                     {
-                        if (input.CheckFinOrThrow())
+                        if (input.RemoteIntakeFin)
                         {
                             if (_context.TakeMessageHeaders(input, _requestHeaders))
                             {
