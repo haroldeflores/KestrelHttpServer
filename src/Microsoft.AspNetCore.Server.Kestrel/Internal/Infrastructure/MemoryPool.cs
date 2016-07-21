@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Concurrent;
 using System.Diagnostics;
-using System.Runtime.CompilerServices;
 
 namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Infrastructure
 {
@@ -65,33 +64,16 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Infrastructure
         /// Called to take a block from the pool.
         /// </summary>
         /// <returns>The block that is reserved for the called. It must be passed to Return when it is no longer being used.</returns>
-#if DEBUG
-        public MemoryPoolBlock Lease([CallerMemberName] string memberName = "",
-                             [CallerFilePath] string sourceFilePath = "",
-                             [CallerLineNumber] int sourceLineNumber = 0)
-        {
-            Debug.Assert(!_disposedValue, "Block being leased from disposed pool!");
-#else
         public MemoryPoolBlock Lease()
         {
-#endif
             MemoryPoolBlock block;
             if (_blocks.TryDequeue(out block))
             {
                 // block successfully taken from the stack - return it
-#if DEBUG
-                block.Leaser = memberName + ", " + sourceFilePath + ", " + sourceLineNumber;
-                block.IsLeased = true;
-#endif
                 return block;
             }
             // no blocks available - grow the pool
-            block = AllocateSlab();
-#if DEBUG
-            block.Leaser = memberName + ", " + sourceFilePath + ", " + sourceLineNumber;
-            block.IsLeased = true;
-#endif
-            return block;
+            return AllocateSlab();
         }
 
         /// <summary>
@@ -118,9 +100,6 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Infrastructure
                     basePtr,
                     this,
                     slab);
-#if DEBUG
-                block.IsLeased = true;
-#endif
                 Return(block);
             }
 
@@ -144,20 +123,12 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Infrastructure
         /// <param name="block">The block to return. It must have been acquired by calling Lease on the same memory pool instance.</param>
         public void Return(MemoryPoolBlock block)
         {
-#if DEBUG
             Debug.Assert(block.Pool == this, "Returned block was not leased from this pool");
-            Debug.Assert(block.IsLeased, $"Block being returned to pool twice: {block.Leaser}{Environment.NewLine}");
-            block.IsLeased = false;
-#endif
 
             if (block.Slab != null && block.Slab.IsActive)
             {
                 block.Reset();
                 _blocks.Enqueue(block);
-            }
-            else
-            {
-                GC.SuppressFinalize(block);
             }
         }
 
@@ -165,12 +136,6 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Infrastructure
         {
             if (!_disposedValue)
             {
-                _disposedValue = true;
-#if DEBUG
-                GC.Collect();
-                GC.WaitForPendingFinalizers();
-                GC.Collect();
-#endif
                 if (disposing)
                 {
                     MemoryPoolSlab slab;
@@ -181,9 +146,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Infrastructure
                     }
                 }
 
-                // Discard blocks in pool
-                MemoryPoolBlock block;
-                while (_blocks.TryDequeue(out block))
+                foreach (var block in _blocks)
                 {
                     GC.SuppressFinalize(block);
                 }
@@ -192,6 +155,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Infrastructure
 
                 // N/A: set large fields to null.
 
+                _disposedValue = true;
             }
         }
 
