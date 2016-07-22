@@ -49,7 +49,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
 
                             if (requestLineStatus != RequestLineStatus.Done)
                             {
-                                RejectRequest(RequestRejectionReason.MalformedRequestLineStatus, requestLineStatus.ToString());
+                                RejectRequest($"Malformed request: {requestLineStatus}");
                             }
 
                             break;
@@ -70,7 +70,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
                             // sent immediately before the a FIN from the client.
                             if (!TakeMessageHeaders(SocketInput, FrameRequestHeaders))
                             {
-                                RejectRequest(RequestRejectionReason.MalformedRequestInvalidHeaders);
+                                RejectRequest($"Malformed request: invalid headers.");
                             }
 
                             break;
