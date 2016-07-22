@@ -97,12 +97,13 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
         public abstract ValueTask<int> ReadAsyncImplementation(ArraySegment<byte> buffer, CancellationToken cancellationToken);
 
         public static MessageBody For(
-            HttpVersion httpVersion,
+            string httpVersion,
             FrameRequestHeaders headers,
             Frame context)
         {
             // see also http://tools.ietf.org/html/rfc2616#section-4.4
-            var keepAlive = httpVersion != HttpVersion.Http10;
+
+            var keepAlive = httpVersion != "HTTP/1.0";
 
             var connection = headers.HeaderConnection.ToString();
             if (connection.Length > 0)
@@ -122,7 +123,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
                 long contentLength;
                 if (!long.TryParse(unparsedContentLength, out contentLength) || contentLength < 0)
                 {
-                    context.RejectRequest($"Invalid content length: {unparsedContentLength}");
+                    context.RejectRequest(RequestRejectionReason.InvalidContentLength, unparsedContentLength);
                 }
                 else
                 {
@@ -184,7 +185,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
                     _inputLength -= actual;
                     if (actual == 0)
                     {
-                        _context.RejectRequest("Unexpected end of request content");
+                        _context.RejectRequest(RequestRejectionReason.UnexpectedEndOfRequestContent);
                     }
                     return new ValueTask<int>(actual);
                 }
@@ -200,7 +201,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
                 _inputLength -= actual;
                 if (actual == 0)
                 {
-                    _context.RejectRequest("Unexpected end of request content");
+                    _context.RejectRequest(RequestRejectionReason.UnexpectedEndOfRequestContent);
                 }
 
                 return actual;
@@ -248,7 +249,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
                         }
                         else if (fin)
                         {
-                            ThrowChunkedRequestIncomplete();
+                            _context.RejectRequest(RequestRejectionReason.ChunkedRequestIncomplete);
                         }
 
                         await input;
@@ -266,7 +267,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
                         }
                         else if (fin)
                         {
-                            ThrowChunkedRequestIncomplete();
+                            _context.RejectRequest(RequestRejectionReason.ChunkedRequestIncomplete);
                         }
 
                         await input;
@@ -288,7 +289,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
                         }
                         else if (fin)
                         {
-                            ThrowChunkedRequestIncomplete();
+                            _context.RejectRequest(RequestRejectionReason.ChunkedRequestIncomplete);
                         }
 
                         await input;
@@ -306,7 +307,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
                         }
                         else if (fin)
                         {
-                            ThrowChunkedRequestIncomplete();
+                            _context.RejectRequest(RequestRejectionReason.ChunkedRequestIncomplete);
                         }
 
                         await input;
@@ -326,7 +327,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
                     }
                     else if (fin)
                     {
-                        ThrowChunkedRequestIncomplete();
+                        _context.RejectRequest(RequestRejectionReason.ChunkedRequestIncomplete);
                     }
 
                     await input;
@@ -344,7 +345,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
                             }
                             else
                             {
-                                ThrowChunkedRequestIncomplete();
+                                _context.RejectRequest(RequestRejectionReason.ChunkedRequestIncomplete);
                             }
                         }
 
@@ -503,7 +504,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
                     }
                     else
                     {
-                        _context.RejectRequest("Bad chunk suffix");
+                        _context.RejectRequest(RequestRejectionReason.BadChunkSuffix);
                     }
                 }
                 finally
@@ -559,13 +560,8 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
                     }
                 }
 
-                _context.RejectRequest("Bad chunk size data");
+                _context.RejectRequest(RequestRejectionReason.BadChunkSizeData);
                 return -1; // can't happen, but compiler complains
-            }
-
-            private void ThrowChunkedRequestIncomplete()
-            {
-                _context.RejectRequest("Chunked request incomplete");
             }
 
             private enum Mode
