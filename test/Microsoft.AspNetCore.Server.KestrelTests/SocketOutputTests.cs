@@ -2,12 +2,14 @@
 // Licensed under the Apache License, Version 2.0. See License.txt in the project root for license information.
 
 using System;
-using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.AspNetCore.Server.Kestrel;
 using Microsoft.AspNetCore.Server.Kestrel.Internal;
 using Microsoft.AspNetCore.Server.Kestrel.Internal.Http;
 using Microsoft.AspNetCore.Server.Kestrel.Internal.Infrastructure;
+using Microsoft.AspNetCore.Server.Kestrel.Internal.Networking;
 using Microsoft.AspNetCore.Server.KestrelTests.TestHelpers;
 using Xunit;
 
@@ -16,7 +18,7 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
     public class SocketOutputTests
     {
         [Fact]
-        public async Task CanWrite1MB()
+        public void CanWrite1MB()
         {
             // This test was added because when initially implementing write-behind buffering in
             // SocketOutput, the write callback would never be invoked for writes larger than
@@ -24,6 +26,8 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
 
             // Arrange
             var mockLibuv = new MockLibuv();
+
+            using (var memory = new MemoryPool())
             using (var kestrelEngine = new KestrelEngine(mockLibuv, new TestServiceContext()))
             {
                 kestrelEngine.Start(count: 1);
@@ -31,19 +35,25 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
                 var kestrelThread = kestrelEngine.Threads[0];
                 var socket = new MockSocket(mockLibuv, kestrelThread.Loop.ThreadId, new TestKestrelTrace());
                 var trace = new KestrelTrace(new TestKestrelTrace());
-                var ltp = new SynchronousThreadPool();
-                var socketOutput = new SocketOutput(kestrelThread, socket, new MockConnection(), "0", trace, ltp);
+                var ltp = new LoggingThreadPool(trace);
+                var socketOutput = new SocketOutput(kestrelThread, socket, memory, new MockConnection(), "0", trace, ltp, new Queue<UvWriteReq>());
 
                 // I doubt _maxBytesPreCompleted will ever be over a MB. If it is, we should change this test.
                 var bufferSize = 1048576;
                 var buffer = new ArraySegment<byte>(new byte[bufferSize], 0, bufferSize);
+                var completedWh = new ManualResetEventSlim();
 
                 // Act
-                var writeTask = socketOutput.WriteAsync(buffer, default(CancellationToken));
-                await mockLibuv.OnPostTask;
+                socketOutput.WriteAsync(buffer, default(CancellationToken)).ContinueWith(
+                    (t) =>
+                    {
+                        Assert.Null(t.Exception);
+                        completedWh.Set();
+                    }
+                );
 
                 // Assert
-                Assert.Equal(TaskStatus.RanToCompletion, writeTask.Status);
+                Assert.True(completedWh.Wait(1000));
 
                 // Cleanup
                 var cleanupTask = socketOutput.WriteAsync(
@@ -52,11 +62,11 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
         }
 
         [Fact]
-        public async Task WritesDontCompleteImmediatelyWhenTooManyBytesAreAlreadyBuffered()
+        public void WritesDontCompleteImmediatelyWhenTooManyBytesAreAlreadyPreCompleted()
         {
             // This should match _maxBytesPreCompleted in SocketOutput
             var maxBytesPreCompleted = 65536;
-            var completeQueue = new ConcurrentQueue<Action<int>>();
+            var completeQueue = new Queue<Action<int>>();
 
             // Arrange
             var mockLibuv = new MockLibuv
@@ -68,6 +78,7 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
                 }
             };
 
+            using (var memory = new MemoryPool())
             using (var kestrelEngine = new KestrelEngine(mockLibuv, new TestServiceContext()))
             {
                 kestrelEngine.Start(count: 1);
@@ -75,43 +86,39 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
                 var kestrelThread = kestrelEngine.Threads[0];
                 var socket = new MockSocket(mockLibuv, kestrelThread.Loop.ThreadId, new TestKestrelTrace());
                 var trace = new KestrelTrace(new TestKestrelTrace());
-                var ltp = new SynchronousThreadPool();
-                var mockConnection = new MockConnection();
-                var socketOutput = new SocketOutput(kestrelThread, socket, mockConnection, "0", trace, ltp);
+                var ltp = new LoggingThreadPool(trace);
+                var socketOutput = new SocketOutput(kestrelThread, socket, memory, new MockConnection(), "0", trace, ltp, new Queue<UvWriteReq>());
 
                 var bufferSize = maxBytesPreCompleted;
                 var buffer = new ArraySegment<byte>(new byte[bufferSize], 0, bufferSize);
+                var completedWh = new ManualResetEventSlim();
+                Action<Task> onCompleted = (Task t) =>
+                {
+                    Assert.Null(t.Exception);
+                    completedWh.Set();
+                };
 
                 // Act 
-                var writeTask1 = socketOutput.WriteAsync(buffer, default(CancellationToken));
-
+                socketOutput.WriteAsync(buffer, default(CancellationToken)).ContinueWith(onCompleted);
                 // Assert
                 // The first write should pre-complete since it is <= _maxBytesPreCompleted.
-                Assert.Equal(TaskStatus.RanToCompletion, writeTask1.Status);
-
+                Assert.True(completedWh.Wait(1000));
+                // Arrange
+                completedWh.Reset();
                 // Act
-                var writeTask2 = socketOutput.WriteAsync(buffer, default(CancellationToken));
-                await mockLibuv.OnPostTask;
-
+                socketOutput.WriteAsync(buffer, default(CancellationToken)).ContinueWith(onCompleted);
                 // Assert 
                 // Too many bytes are already pre-completed for the second write to pre-complete.
-                Assert.False(writeTask2.IsCompleted);
-
+                Assert.False(completedWh.Wait(1000));
                 // Act
-                Action<int> triggerNextCompleted;
-                Assert.True(completeQueue.TryDequeue(out triggerNextCompleted));
-                triggerNextCompleted(0);
-
+                completeQueue.Dequeue()(0);
                 // Assert
                 // Finishing the first write should allow the second write to pre-complete.
-                Assert.Equal(TaskStatus.RanToCompletion, writeTask2.Status);
+                Assert.True(completedWh.Wait(1000));
 
                 // Cleanup
                 var cleanupTask = socketOutput.WriteAsync(
                     default(ArraySegment<byte>), default(CancellationToken), socketDisconnect: true);
-
-                // Wait for all writes to complete so the completeQueue isn't modified during enumeration.
-                await mockLibuv.OnPostTask;
 
                 foreach (var triggerCompleted in completeQueue)
                 {
@@ -121,12 +128,12 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
         }
 
         [Fact]
-        public async Task WritesDontCompleteImmediatelyWhenTooManyBytesIncludingNonImmediateAreAlreadyBuffered()
+        public void WritesDontCompleteImmediatelyWhenTooManyBytesIncludingNonImmediateAreAlreadyPreCompleted()
         {
             // This should match _maxBytesPreCompleted in SocketOutput
             var maxBytesPreCompleted = 65536;
-            var completeQueue = new ConcurrentQueue<Action<int>>();
-            var writeRequested = false;
+            var completeQueue = new Queue<Action<int>>();
+            var writeRequestedWh = new ManualResetEventSlim();
 
             // Arrange
             var mockLibuv = new MockLibuv
@@ -134,11 +141,12 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
                 OnWrite = (socket, buffers, triggerCompleted) =>
                 {
                     completeQueue.Enqueue(triggerCompleted);
-                    writeRequested = true;
+                    writeRequestedWh.Set();
                     return 0;
                 }
             };
 
+            using (var memory = new MemoryPool())
             using (var kestrelEngine = new KestrelEngine(mockLibuv, new TestServiceContext()))
             {
                 kestrelEngine.Start(count: 1);
@@ -146,9 +154,8 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
                 var kestrelThread = kestrelEngine.Threads[0];
                 var socket = new MockSocket(mockLibuv, kestrelThread.Loop.ThreadId, new TestKestrelTrace());
                 var trace = new KestrelTrace(new TestKestrelTrace());
-                var ltp = new SynchronousThreadPool();
-                var mockConnection = new MockConnection();
-                var socketOutput = new SocketOutput(kestrelThread, socket, mockConnection, "0", trace, ltp);
+                var ltp = new LoggingThreadPool(trace);
+                var socketOutput = new SocketOutput(kestrelThread, socket, memory, new MockConnection(), "0", trace, ltp, new Queue<UvWriteReq>());
 
                 var bufferSize = maxBytesPreCompleted / 2;
                 var data = new byte[bufferSize];
@@ -156,13 +163,11 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
 
                 // Act 
                 var writeTask1 = socketOutput.WriteAsync(halfWriteBehindBuffer, default(CancellationToken));
-
                 // Assert
                 // The first write should pre-complete since it is <= _maxBytesPreCompleted.
                 Assert.Equal(TaskStatus.RanToCompletion, writeTask1.Status);
-                await mockLibuv.OnPostTask;
-                Assert.True(writeRequested);
-                writeRequested = false;
+                Assert.True(writeRequestedWh.Wait(1000));
+                writeRequestedWh.Reset();
 
                 // Add more bytes to the write-behind buffer to prevent the next write from
                 var iter = socketOutput.ProducingStart();
@@ -171,31 +176,24 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
 
                 // Act
                 var writeTask2 = socketOutput.WriteAsync(halfWriteBehindBuffer, default(CancellationToken));
-
                 // Assert 
                 // Too many bytes are already pre-completed for the fourth write to pre-complete.
-                await mockLibuv.OnPostTask;
-                Assert.True(writeRequested);
+                Assert.True(writeRequestedWh.Wait(1000));
                 Assert.False(writeTask2.IsCompleted);
 
                 // 2 calls have been made to uv_write
                 Assert.Equal(2, completeQueue.Count);
 
                 // Act
-                Action<int> triggerNextCompleted;
-                Assert.True(completeQueue.TryDequeue(out triggerNextCompleted));
-                triggerNextCompleted(0);
+                completeQueue.Dequeue()(0);
 
                 // Assert
                 // Finishing the first write should allow the second write to pre-complete.
-                Assert.Equal(TaskStatus.RanToCompletion, writeTask2.Status);
+                Assert.True(writeTask2.Wait(1000));
 
                 // Cleanup
                 var cleanupTask = socketOutput.WriteAsync(
                     default(ArraySegment<byte>), default(CancellationToken), socketDisconnect: true);
-
-                // Wait for all writes to complete so the completeQueue isn't modified during enumeration.
-                await mockLibuv.OnPostTask;
 
                 foreach (var triggerCompleted in completeQueue)
                 {
@@ -209,7 +207,7 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
         {
             // This should match _maxBytesPreCompleted in SocketOutput
             var maxBytesPreCompleted = 65536;
-            var completeQueue = new ConcurrentQueue<Action<int>>();
+            var completeQueue = new Queue<Action<int>>();
 
             // Arrange
             var mockLibuv = new MockLibuv
@@ -221,6 +219,7 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
                 }
             };
 
+            using (var memory = new MemoryPool())
             using (var kestrelEngine = new KestrelEngine(mockLibuv, new TestServiceContext()))
             {
                 kestrelEngine.Start(count: 1);
@@ -228,11 +227,11 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
                 var kestrelThread = kestrelEngine.Threads[0];
                 var socket = new MockSocket(mockLibuv, kestrelThread.Loop.ThreadId, new TestKestrelTrace());
                 var trace = new KestrelTrace(new TestKestrelTrace());
-                var ltp = new SynchronousThreadPool();
-
+                var ltp = new LoggingThreadPool(trace);
+                
                 using (var mockConnection = new MockConnection())
                 {
-                    ISocketOutput socketOutput = new SocketOutput(kestrelThread, socket, mockConnection, "0", trace, ltp);
+                    ISocketOutput socketOutput = new SocketOutput(kestrelThread, socket, memory, mockConnection, "0", trace, ltp, new Queue<UvWriteReq>());
 
                     var bufferSize = maxBytesPreCompleted;
 
@@ -255,7 +254,7 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
                     var task3Success = socketOutput.WriteAsync(fullBuffer, cancellationToken: default(CancellationToken));
 
                     // Give time for tasks to percolate
-                    await mockLibuv.OnPostTask;
+                    await Task.Delay(1000);
 
                     // Second task is not completed
                     Assert.False(task2Throw.IsCompleted);
@@ -299,18 +298,11 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
                     Assert.False(task6Success.IsCanceled);
                     Assert.False(task6Success.IsFaulted);
 
+                    Assert.True(true);
+
                     // Cleanup
                     var cleanupTask = ((SocketOutput)socketOutput).WriteAsync(
                         default(ArraySegment<byte>), default(CancellationToken), socketDisconnect: true);
-
-                    // Allow for the socketDisconnect command to get posted to the libuv thread.
-                    // Right now, the up to three pending writes are holding it up.
-                    Action<int> triggerNextCompleted;
-                    Assert.True(completeQueue.TryDequeue(out triggerNextCompleted));
-                    triggerNextCompleted(0);
-
-                    // Wait for all writes to complete so the completeQueue isn't modified during enumeration.
-                    await mockLibuv.OnPostTask;
 
                     foreach (var triggerCompleted in completeQueue)
                     {
@@ -325,7 +317,7 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
         {
             // This should match _maxBytesPreCompleted in SocketOutput
             var maxBytesPreCompleted = 65536;
-            var completeQueue = new ConcurrentQueue<Action<int>>();
+            var completeQueue = new Queue<Action<int>>();
 
             // Arrange
             var mockLibuv = new MockLibuv
@@ -337,6 +329,7 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
                 }
             };
 
+            using (var memory = new MemoryPool())
             using (var kestrelEngine = new KestrelEngine(mockLibuv, new TestServiceContext()))
             {
                 kestrelEngine.Start(count: 1);
@@ -344,12 +337,12 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
                 var kestrelThread = kestrelEngine.Threads[0];
                 var socket = new MockSocket(mockLibuv, kestrelThread.Loop.ThreadId, new TestKestrelTrace());
                 var trace = new KestrelTrace(new TestKestrelTrace());
-                var ltp = new SynchronousThreadPool();
+                var ltp = new LoggingThreadPool(trace);
 
                 using (var mockConnection = new MockConnection())
                 {
                     var abortedSource = mockConnection.RequestAbortedSource;
-                    ISocketOutput socketOutput = new SocketOutput(kestrelThread, socket, mockConnection, "0", trace, ltp);
+                    ISocketOutput socketOutput = new SocketOutput(kestrelThread, socket, memory, mockConnection, "0", trace, ltp, new Queue<UvWriteReq>());
 
                     var bufferSize = maxBytesPreCompleted;
 
@@ -370,7 +363,7 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
                     var task3Canceled = socketOutput.WriteAsync(fullBuffer, cancellationToken: abortedSource.Token);
 
                     // Give time for tasks to percolate
-                    await mockLibuv.OnPostTask;
+                    await Task.Delay(1000);
 
                     // Second task is not completed
                     Assert.False(task2Success.IsCompleted);
@@ -383,9 +376,7 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
                     Assert.False(task3Canceled.IsFaulted);
 
                     // Cause the first write to fail.
-                    Action<int> triggerNextCompleted;
-                    Assert.True(completeQueue.TryDequeue(out triggerNextCompleted));
-                    triggerNextCompleted(-1);
+                    completeQueue.Dequeue()(-1);
 
                     // Second task is now completed
                     await task2Success;
@@ -398,9 +389,6 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
                     var cleanupTask = ((SocketOutput)socketOutput).WriteAsync(
                         default(ArraySegment<byte>), default(CancellationToken), socketDisconnect: true);
 
-                    // Wait for all writes to complete so the completeQueue isn't modified during enumeration.
-                    await mockLibuv.OnPostTask;
-
                     foreach (var triggerCompleted in completeQueue)
                     {
                         triggerCompleted(0);
@@ -410,12 +398,12 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
         }
 
         [Fact]
-        public async Task WritesDontGetCompletedTooQuickly()
+        public void WritesDontGetCompletedTooQuickly()
         {
             // This should match _maxBytesPreCompleted in SocketOutput
             var maxBytesPreCompleted = 65536;
-            var completeQueue = new ConcurrentQueue<Action<int>>();
-            var writeCalled = false;
+            var completeQueue = new Queue<Action<int>>();
+            var onWriteWh = new ManualResetEventSlim();
 
             // Arrange
             var mockLibuv = new MockLibuv
@@ -423,12 +411,13 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
                 OnWrite = (socket, buffers, triggerCompleted) =>
                 {
                     completeQueue.Enqueue(triggerCompleted);
-                    writeCalled = true;
+                    onWriteWh.Set();
 
                     return 0;
                 }
             };
 
+            using (var memory = new MemoryPool())
             using (var kestrelEngine = new KestrelEngine(mockLibuv, new TestServiceContext()))
             {
                 kestrelEngine.Start(count: 1);
@@ -436,54 +425,59 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
                 var kestrelThread = kestrelEngine.Threads[0];
                 var socket = new MockSocket(mockLibuv, kestrelThread.Loop.ThreadId, new TestKestrelTrace());
                 var trace = new KestrelTrace(new TestKestrelTrace());
-                var ltp = new SynchronousThreadPool();
-                var mockConnection = new MockConnection();
-                var socketOutput = new SocketOutput(kestrelThread, socket, mockConnection, "0", trace, ltp);
+                var ltp = new LoggingThreadPool(trace);
+                var socketOutput = new SocketOutput(kestrelThread, socket, memory, new MockConnection(), "0", trace, ltp, new Queue<UvWriteReq>());
 
                 var bufferSize = maxBytesPreCompleted;
                 var buffer = new ArraySegment<byte>(new byte[bufferSize], 0, bufferSize);
 
-                // Act (Pre-complete the maximum number of bytes in preparation for the rest of the test)
-                var writeTask1 = socketOutput.WriteAsync(buffer, default(CancellationToken));
+                var completedWh = new ManualResetEventSlim();
+                Action<Task> onCompleted = (Task t) =>
+                {
+                    Assert.Null(t.Exception);
+                    completedWh.Set();
+                };
 
+                var completedWh2 = new ManualResetEventSlim();
+                Action<Task> onCompleted2 = (Task t) =>
+                {
+                    Assert.Null(t.Exception);
+                    completedWh2.Set();
+                };
+
+                // Act (Pre-complete the maximum number of bytes in preparation for the rest of the test)
+                socketOutput.WriteAsync(buffer, default(CancellationToken)).ContinueWith(onCompleted);
                 // Assert
                 // The first write should pre-complete since it is <= _maxBytesPreCompleted.
-                await mockLibuv.OnPostTask;
-                Assert.Equal(TaskStatus.RanToCompletion, writeTask1.Status);
-                Assert.True(writeCalled);
+                Assert.True(completedWh.Wait(1000));
+                Assert.True(onWriteWh.Wait(1000));
                 // Arrange
-                writeCalled = false;
+                completedWh.Reset();
+                onWriteWh.Reset();
 
                 // Act
-                var writeTask2 = socketOutput.WriteAsync(buffer, default(CancellationToken));
-                var writeTask3 = socketOutput.WriteAsync(buffer, default(CancellationToken));
+                socketOutput.WriteAsync(buffer, default(CancellationToken)).ContinueWith(onCompleted);
+                socketOutput.WriteAsync(buffer, default(CancellationToken)).ContinueWith(onCompleted2);
 
-                await mockLibuv.OnPostTask;
-                Assert.True(writeCalled);
-                Action<int> triggerNextCompleted;
-                Assert.True(completeQueue.TryDequeue(out triggerNextCompleted));
-                triggerNextCompleted(0);
+                Assert.True(onWriteWh.Wait(1000));
+                completeQueue.Dequeue()(0);
 
                 // Assert 
                 // Too many bytes are already pre-completed for the third but not the second write to pre-complete.
                 // https://github.com/aspnet/KestrelHttpServer/issues/356
-                Assert.Equal(TaskStatus.RanToCompletion, writeTask2.Status);
-                Assert.False(writeTask3.IsCompleted);
+                Assert.True(completedWh.Wait(1000));
+                Assert.False(completedWh2.Wait(1000));
 
                 // Act
-                Assert.True(completeQueue.TryDequeue(out triggerNextCompleted));
-                triggerNextCompleted(0);
+                completeQueue.Dequeue()(0);
 
                 // Assert
-                // Finishing the first write should allow the third write to pre-complete.
-                Assert.Equal(TaskStatus.RanToCompletion, writeTask3.Status);
+                // Finishing the first write should allow the second write to pre-complete.
+                Assert.True(completedWh2.Wait(1000));
 
                 // Cleanup
                 var cleanupTask = ((SocketOutput)socketOutput).WriteAsync(
                     default(ArraySegment<byte>), default(CancellationToken), socketDisconnect: true);
-
-                // Wait for all writes to complete so the completeQueue isn't modified during enumeration.
-                await mockLibuv.OnPostTask;
 
                 foreach (var triggerCompleted in completeQueue)
                 {
@@ -493,20 +487,23 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
         }
 
         [Fact]
-        public async Task ProducingStartAndProducingCompleteCanBeUsedDirectly()
+        public void ProducingStartAndProducingCompleteCanBeUsedDirectly()
         {
             int nBuffers = 0;
+            var nBufferWh = new ManualResetEventSlim();
 
             var mockLibuv = new MockLibuv
             {
                 OnWrite = (socket, buffers, triggerCompleted) =>
                 {
                     nBuffers = buffers;
+                    nBufferWh.Set();
                     triggerCompleted(0);
                     return 0;
                 }
             };
 
+            using (var memory = new MemoryPool())
             using (var kestrelEngine = new KestrelEngine(mockLibuv, new TestServiceContext()))
             {
                 kestrelEngine.Start(count: 1);
@@ -514,15 +511,15 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
                 var kestrelThread = kestrelEngine.Threads[0];
                 var socket = new MockSocket(mockLibuv, kestrelThread.Loop.ThreadId, new TestKestrelTrace());
                 var trace = new KestrelTrace(new TestKestrelTrace());
-                var ltp = new SynchronousThreadPool();
-                var socketOutput = new SocketOutput(kestrelThread, socket, new MockConnection(), "0", trace, ltp);
+                var ltp = new LoggingThreadPool(trace);
+                var socketOutput = new SocketOutput(kestrelThread, socket, memory, new MockConnection(), "0", trace, ltp, new Queue<UvWriteReq>());
 
                 // block 1
                 var start = socketOutput.ProducingStart();
                 start.Block.End = start.Block.Data.Offset + start.Block.Data.Count;
 
                 // block 2
-                var block2 = kestrelThread.Memory.Lease();
+                var block2 = memory.Lease();
                 block2.End = block2.Data.Offset + block2.Data.Count;
                 start.Block.Next = block2;
 
@@ -531,9 +528,9 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
                 socketOutput.ProducingComplete(end);
 
                 // A call to Write is required to ensure a write is scheduled
-                var ignore = socketOutput.WriteAsync(default(ArraySegment<byte>), default(CancellationToken));
+                socketOutput.WriteAsync(default(ArraySegment<byte>), default(CancellationToken));
 
-                await mockLibuv.OnPostTask;
+                Assert.True(nBufferWh.Wait(1000));
                 Assert.Equal(2, nBuffers);
 
                 // Cleanup
@@ -543,21 +540,22 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
         }
 
         [Fact]
-        public async Task OnlyAllowsUpToThreeConcurrentWrites()
+        public void OnlyAllowsUpToThreeConcurrentWrites()
         {
-            var writeCalled = false;
-            var completeQueue = new ConcurrentQueue<Action<int>>();
+            var writeWh = new ManualResetEventSlim();
+            var completeQueue = new Queue<Action<int>>();
 
             var mockLibuv = new MockLibuv
             {
                 OnWrite = (socket, buffers, triggerCompleted) =>
                 {
-                    writeCalled = true;
+                    writeWh.Set();
                     completeQueue.Enqueue(triggerCompleted);
                     return 0;
                 }
             };
 
+            using (var memory = new MemoryPool())
             using (var kestrelEngine = new KestrelEngine(mockLibuv, new TestServiceContext()))
             {
                 kestrelEngine.Start(count: 1);
@@ -565,44 +563,33 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
                 var kestrelThread = kestrelEngine.Threads[0];
                 var socket = new MockSocket(mockLibuv, kestrelThread.Loop.ThreadId, new TestKestrelTrace());
                 var trace = new KestrelTrace(new TestKestrelTrace());
-                var ltp = new SynchronousThreadPool();
-                var mockConnection = new MockConnection();
-                var socketOutput = new SocketOutput(kestrelThread, socket, mockConnection, "0", trace, ltp);
+                var ltp = new LoggingThreadPool(trace);
+                var socketOutput = new SocketOutput(kestrelThread, socket, memory, new MockConnection(), "0", trace, ltp, new Queue<UvWriteReq>());
 
                 var buffer = new ArraySegment<byte>(new byte[1]);
 
                 // First three writes trigger uv_write
-                var ignore = socketOutput.WriteAsync(buffer, CancellationToken.None);
-                await mockLibuv.OnPostTask;
-                Assert.True(writeCalled);
-                writeCalled = false;
-                ignore = socketOutput.WriteAsync(buffer, CancellationToken.None);
-                await mockLibuv.OnPostTask;
-                Assert.True(writeCalled);
-                writeCalled = false;
-                ignore = socketOutput.WriteAsync(buffer, CancellationToken.None);
-                await mockLibuv.OnPostTask;
-                Assert.True(writeCalled);
-                writeCalled = false;
+                socketOutput.WriteAsync(buffer, CancellationToken.None);
+                Assert.True(writeWh.Wait(1000));
+                writeWh.Reset();
+                socketOutput.WriteAsync(buffer, CancellationToken.None);
+                Assert.True(writeWh.Wait(1000));
+                writeWh.Reset();
+                socketOutput.WriteAsync(buffer, CancellationToken.None);
+                Assert.True(writeWh.Wait(1000));
+                writeWh.Reset();
 
                 // The fourth write won't trigger uv_write since the first three haven't completed
-                ignore = socketOutput.WriteAsync(buffer, CancellationToken.None);
-                await mockLibuv.OnPostTask;
-                Assert.False(writeCalled);
+                socketOutput.WriteAsync(buffer, CancellationToken.None);
+                Assert.False(writeWh.Wait(1000));
 
                 // Complete 1st write allowing uv_write to be triggered again
-                Action<int> triggerNextCompleted;
-                Assert.True(completeQueue.TryDequeue(out triggerNextCompleted));
-                triggerNextCompleted(0);
-                await  mockLibuv.OnPostTask;
-                Assert.True(writeCalled);
+                completeQueue.Dequeue()(0);
+                Assert.True(writeWh.Wait(1000));
 
                 // Cleanup
                 var cleanupTask = socketOutput.WriteAsync(
                     default(ArraySegment<byte>), default(CancellationToken), socketDisconnect: true);
-
-                // Wait for all writes to complete so the completeQueue isn't modified during enumeration.
-                await mockLibuv.OnPostTask;
 
                 foreach (var triggerCompleted in completeQueue)
                 {
@@ -612,9 +599,9 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
         }
 
         [Fact]
-        public async Task WritesAreAggregated()
+        public void WritesAreAggregated()
         {
-            var writeCalled = false;
+            var writeWh = new ManualResetEventSlim();
             var writeCount = 0;
 
             var mockLibuv = new MockLibuv
@@ -623,11 +610,12 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
                 {
                     writeCount++;
                     triggerCompleted(0);
-                    writeCalled = true;
+                    writeWh.Set();
                     return 0;
                 }
             };
 
+            using (var memory = new MemoryPool())
             using (var kestrelEngine = new KestrelEngine(mockLibuv, new TestServiceContext()))
             {
                 kestrelEngine.Start(count: 1);
@@ -635,32 +623,32 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
                 var kestrelThread = kestrelEngine.Threads[0];
                 var socket = new MockSocket(mockLibuv, kestrelThread.Loop.ThreadId, new TestKestrelTrace());
                 var trace = new KestrelTrace(new TestKestrelTrace());
-                var ltp = new SynchronousThreadPool();
-                var socketOutput = new SocketOutput(kestrelThread, socket, new MockConnection(), "0", trace, ltp);
+                var ltp = new LoggingThreadPool(trace);
+                var socketOutput = new SocketOutput(kestrelThread, socket, memory, new MockConnection(), "0", trace, ltp, new Queue<UvWriteReq>());
 
-                mockLibuv.KestrelThreadBlocker.Reset();
+                var blockThreadWh = new ManualResetEventSlim();
+                kestrelThread.Post(_ =>
+                {
+                    blockThreadWh.Wait();
+                }, state: null);
 
                 var buffer = new ArraySegment<byte>(new byte[1]);
 
                 // Two calls to WriteAsync trigger uv_write once if both calls
                 // are made before write is scheduled
-                var ignore = socketOutput.WriteAsync(buffer, CancellationToken.None);
-                ignore = socketOutput.WriteAsync(buffer, CancellationToken.None);
+                socketOutput.WriteAsync(buffer, CancellationToken.None);
+                socketOutput.WriteAsync(buffer, CancellationToken.None);
 
-                mockLibuv.KestrelThreadBlocker.Set();
+                blockThreadWh.Set();
 
-                await mockLibuv.OnPostTask;
-
-                Assert.True(writeCalled);
-                writeCalled = false;
+                Assert.True(writeWh.Wait(1000));
+                writeWh.Reset();
 
                 // Write isn't called twice after the thread is unblocked
-                await mockLibuv.OnPostTask;
-                Assert.False(writeCalled);
-                // One call to ScheduleWrite
-                Assert.Equal(1, mockLibuv.PostCount);
-                // One call to uv_write
+                Assert.False(writeWh.Wait(1000));
                 Assert.Equal(1, writeCount);
+                // One call to ScheduleWrite + One call to Post to block the thread
+                Assert.Equal(2, mockLibuv.PostCount);
 
                 // Cleanup
                 var cleanupTask = socketOutput.WriteAsync(
@@ -669,10 +657,11 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
         }
 
         [Fact]
-        public async Task ProducingStartAndProducingCompleteCanBeCalledAfterConnectionClose()
+        public void ProducingStartAndProducingCompleteCanBeCalledAfterConnectionClose()
         {
             var mockLibuv = new MockLibuv();
 
+            using (var memory = new MemoryPool())
             using (var kestrelEngine = new KestrelEngine(mockLibuv, new TestServiceContext()))
             {
                 kestrelEngine.Start(count: 1);
@@ -680,17 +669,15 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
                 var kestrelThread = kestrelEngine.Threads[0];
                 var socket = new MockSocket(mockLibuv, kestrelThread.Loop.ThreadId, new TestKestrelTrace());
                 var trace = new KestrelTrace(new TestKestrelTrace());
-                var ltp = new SynchronousThreadPool();
+                var ltp = new LoggingThreadPool(trace);
                 var connection = new MockConnection();
-                var socketOutput = new SocketOutput(kestrelThread, socket, connection, "0", trace, ltp);
+                var socketOutput = new SocketOutput(kestrelThread, socket, memory, connection, "0", trace, ltp, new Queue<UvWriteReq>());
 
                 // Close SocketOutput
                 var cleanupTask = socketOutput.WriteAsync(
                     default(ArraySegment<byte>), default(CancellationToken), socketDisconnect: true);
 
-                await mockLibuv.OnPostTask;
-
-                Assert.Equal(TaskStatus.RanToCompletion, connection.SocketClosed.Status);
+                Assert.True(connection.SocketClosed.Wait(1000));
 
                 var start = socketOutput.ProducingStart();
 

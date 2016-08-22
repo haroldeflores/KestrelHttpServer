@@ -118,9 +118,9 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Networking
             _uv.read_stop(this);
         }
 
-        public void TryWrite(Libuv.uv_buf_t buf)
+        public int TryWrite(Libuv.uv_buf_t buf)
         {
-            _uv.try_write(this, new[] { buf }, 1);
+            return _uv.try_write(this, new[] { buf }, 1);
         }
 
         private static void UvConnectionCb(IntPtr handle, int status)
@@ -128,7 +128,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Networking
             var stream = FromIntPtr<UvStreamHandle>(handle);
 
             Exception error;
-            stream.Libuv.Check(status, out error);
+            status = stream.Libuv.Check(status, out error);
 
             try
             {

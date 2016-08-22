@@ -14,10 +14,11 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
 {
     public class SocketOutput : ISocketOutput
     {
+        public const int MaxPooledWriteReqs = 1024;
+
         private const int _maxPendingWrites = 3;
         private const int _maxBytesPreCompleted = 65536;
-        // Well behaved WriteAsync users should await returned task, so there is no need to allocate more per connection by default
-        private const int _initialTaskQueues = 1;
+        private const int _initialTaskQueues = 64;
         private const int _maxPooledWriteContexts = 32;
 
         private static readonly WaitCallback _returnBlocks = (state) => ReturnBlocks((MemoryPoolBlock)state);
@@ -56,15 +57,17 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
         private WriteContext _nextWriteContext;
         private readonly Queue<WaitingTask> _tasksPending;
         private readonly Queue<WriteContext> _writeContextPool;
-        private readonly WriteReqPool _writeReqPool;
+        private readonly Queue<UvWriteReq> _writeReqPool;
 
         public SocketOutput(
             KestrelThread thread,
             UvStreamHandle socket,
+            MemoryPool memory,
             Connection connection,
             string connectionId,
             IKestrelTrace log,
-            IThreadPool threadPool)
+            IThreadPool threadPool,
+            Queue<UvWriteReq> writeReqPool)
         {
             _thread = thread;
             _socket = socket;
@@ -74,9 +77,9 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
             _threadPool = threadPool;
             _tasksPending = new Queue<WaitingTask>(_initialTaskQueues);
             _writeContextPool = new Queue<WriteContext>(_maxPooledWriteContexts);
-            _writeReqPool = thread.WriteReqPool;
+            _writeReqPool = writeReqPool;
 
-            _head = thread.Memory.Lease();
+            _head = memory.Lease();
             _tail = _head;
         }
 
@@ -581,9 +584,17 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
                 var lockedEndBlock = _lockedEnd.Block;
                 var lockedEndIndex = _lockedEnd.Index;
 
-                _writeReq = Self._writeReqPool.Allocate();
+                if (Self._writeReqPool.Count > 0)
+                {
+                    _writeReq = Self._writeReqPool.Dequeue();
+                }
+                else
+                {
+                    _writeReq = new UvWriteReq(Self._log);
+                    _writeReq.Init(Self._thread.Loop);
+                }
 
-                _writeReq.Write(Self._socket, _lockedStart, _lockedEnd, _bufferCount, (req, status, error, state) =>
+                _writeReq.Write(Self._socket, _lockedStart, _lockedEnd, _bufferCount, (_writeReq, status, error, state) =>
                 {
                     var writeContext = (WriteContext)state;
                     writeContext.PoolWriteReq(writeContext._writeReq);
@@ -679,7 +690,14 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
 
             private void PoolWriteReq(UvWriteReq writeReq)
             {
-                Self._writeReqPool.Return(writeReq);
+                if (Self._writeReqPool.Count < MaxPooledWriteReqs)
+                {
+                    Self._writeReqPool.Enqueue(writeReq);
+                }
+                else
+                {
+                    writeReq.Dispose();
+                }
             }
 
             private void ScheduleReturnFullyWrittenBlocks()

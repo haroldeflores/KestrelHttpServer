@@ -29,7 +29,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
             {
                 if (_isReadOnly)
                 {
-                    ThrowHeadersReadOnlyException();
+                    ThrowReadOnlyException();
                 }
                 SetValueFast(key, value);
             }
@@ -48,7 +48,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
             }
         }
 
-        protected void ThrowHeadersReadOnlyException()
+        protected void ThrowReadOnlyException()
         {
             throw new InvalidOperationException("Headers are read-only, response has already started.");
         }
@@ -144,7 +144,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
         {
             if (_isReadOnly)
             {
-                ThrowHeadersReadOnlyException();
+                ThrowReadOnlyException();
             }
             AddValueFast(key, value);
         }
@@ -153,7 +153,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
         {
             if (_isReadOnly)
             {
-                ThrowHeadersReadOnlyException();
+                ThrowReadOnlyException();
             }
             ClearFast();
         }
@@ -200,7 +200,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
         {
             if (_isReadOnly)
             {
-                ThrowHeadersReadOnlyException();
+                ThrowReadOnlyException();
             }
             return RemoveFast(key);
         }
@@ -226,15 +226,10 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
                 {
                     if (ch < 0x20 || ch > 0x7E)
                     {
-                        ThrowInvalidHeaderCharacter(ch);
+                        throw new InvalidOperationException(string.Format("Invalid non-ASCII or control character in header: 0x{0:X4}", (ushort)ch));
                     }
                 }
             }
-        }
-
-        private static void ThrowInvalidHeaderCharacter(char ch)
-        {
-            throw new InvalidOperationException(string.Format("Invalid non-ASCII or control character in header: 0x{0:X4}", (ushort)ch));
         }
     }
 }

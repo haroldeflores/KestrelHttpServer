@@ -11,7 +11,7 @@ using System.Threading.Tasks;
 using Microsoft.AspNetCore.Server.Kestrel.Internal.Networking;
 using Xunit;
 
-namespace Microsoft.AspNetCore.Testing
+namespace Microsoft.AspNetCore.Server.KestrelTests
 {
     /// <summary>
     /// Summary description for TestConnection
@@ -22,10 +22,13 @@ namespace Microsoft.AspNetCore.Testing
         private NetworkStream _stream;
         private StreamReader _reader;
 
-        public TestConnection(int port)
+        public TestConnection(TestServer server)
         {
-            Create(port);
+            Server = server;
+            Create(server.Port);
         }
+
+        public TestServer Server { get; }
 
         public void Create(int port)
         {
@@ -42,7 +45,7 @@ namespace Microsoft.AspNetCore.Testing
 
         public async Task SendAll(params string[] lines)
         {
-            var text = string.Join("\r\n", lines);
+            var text = String.Join("\r\n", lines);
             var writer = new StreamWriter(_stream, Encoding.GetEncoding("iso-8859-1"));
             await writer.WriteAsync(text);
             writer.Flush();
@@ -67,7 +70,7 @@ namespace Microsoft.AspNetCore.Testing
 
         public async Task Send(params string[] lines)
         {
-            var text = string.Join("\r\n", lines);
+            var text = String.Join("\r\n", lines);
             var writer = new StreamWriter(_stream, Encoding.GetEncoding("iso-8859-1"));
             for (var index = 0; index < text.Length; index++)
             {
@@ -89,7 +92,7 @@ namespace Microsoft.AspNetCore.Testing
 
         public async Task Receive(params string[] lines)
         {
-            var expected = string.Join("\r\n", lines);
+            var expected = String.Join("\r\n", lines);
             var actual = new char[expected.Length];
             var offset = 0;
             while (offset < expected.Length)
@@ -97,7 +100,7 @@ namespace Microsoft.AspNetCore.Testing
                 var task = _reader.ReadAsync(actual, offset, actual.Length - offset);
                 if (!Debugger.IsAttached)
                 {
-                    Assert.True(await Task.WhenAny(task, Task.Delay(10000)) == task, "TestConnection.Receive timed out.");
+                    Assert.True(task.Wait(4000), "timeout");
                 }
                 var count = await task;
                 if (count == 0)

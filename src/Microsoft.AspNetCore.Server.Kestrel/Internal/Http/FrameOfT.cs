@@ -34,7 +34,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
                 {
                     while (!_requestProcessingStopping && TakeStartLine(SocketInput) != RequestLineStatus.Done)
                     {
-                        if (SocketInput.CheckFinOrThrow())
+                        if (SocketInput.RemoteIntakeFin)
                         {
                             // We need to attempt to consume start lines and headers even after
                             // SocketInput.RemoteIntakeFin is set to true to ensure we don't close a
@@ -49,7 +49,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
 
                             if (requestLineStatus != RequestLineStatus.Done)
                             {
-                                RejectRequest(RequestRejectionReason.MalformedRequestLineStatus, requestLineStatus.ToString());
+                                RejectRequest($"Malformed request: {requestLineStatus}");
                             }
 
                             break;
@@ -62,7 +62,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
 
                     while (!_requestProcessingStopping && !TakeMessageHeaders(SocketInput, FrameRequestHeaders))
                     {
-                        if (SocketInput.CheckFinOrThrow())
+                        if (SocketInput.RemoteIntakeFin)
                         {
                             // We need to attempt to consume start lines and headers even after
                             // SocketInput.RemoteIntakeFin is set to true to ensure we don't close a
@@ -70,7 +70,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
                             // sent immediately before the a FIN from the client.
                             if (!TakeMessageHeaders(SocketInput, FrameRequestHeaders))
                             {
-                                RejectRequest(RequestRejectionReason.MalformedRequestInvalidHeaders);
+                                RejectRequest($"Malformed request: invalid headers.");
                             }
 
                             break;
@@ -81,7 +81,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
 
                     if (!_requestProcessingStopping)
                     {
-                        var messageBody = MessageBody.For(_httpVersion, FrameRequestHeaders, this);
+                        var messageBody = MessageBody.For(HttpVersion, FrameRequestHeaders, this);
                         _keepAlive = messageBody.RequestKeepAlive;
 
                         InitializeStreams(messageBody);
@@ -146,8 +146,8 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
             {
                 if (!_requestRejected)
                 {
-                    // SetBadRequestState logs the error.
                     SetBadRequestState(ex);
+                    Log.LogWarning(0, ex, "Connection processing ended abnormally");
                 }
             }
             catch (Exception ex)
