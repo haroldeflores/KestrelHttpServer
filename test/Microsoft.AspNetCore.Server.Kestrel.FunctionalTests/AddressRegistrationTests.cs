@@ -2,9 +2,10 @@
 // Licensed under the Apache License, Version 2.0. See License.txt in the project root for license information.
 
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Net;
-using System.Net.Http;
+using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Builder;
@@ -13,6 +14,7 @@ using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Extensions;
 using Microsoft.AspNetCore.Server.Kestrel.Internal.Networking;
+using Microsoft.AspNetCore.Testing;
 using Microsoft.AspNetCore.Testing.xunit;
 using Xunit;
 
@@ -20,7 +22,6 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
 {
     public class AddressRegistrationTests
     {
-
         [Theory, MemberData(nameof(AddressRegistrationDataIPv4))]
         public async Task RegisterAddresses_IPv4_Success(string addressInput, Func<IServerAddressesFeature, string[]> testUrls)
         {
@@ -28,8 +29,15 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
         }
 
         [ConditionalTheory, MemberData(nameof(AddressRegistrationDataIPv4Port80))]
-        [Port80SupportedCondition]
+        [PortSupportedCondition(80)]
         public async Task RegisterAddresses_IPv4Port80_Success(string addressInput, Func<IServerAddressesFeature, string[]> testUrls)
+        {
+            await RegisterAddresses_Success(addressInput, testUrls);
+        }
+
+        [ConditionalTheory, MemberData(nameof(AddressRegistrationDataIPv4Port443))]
+        [PortSupportedCondition(443)]
+        public async Task RegisterAddresses_IPv4Port443_Success(string addressInput, Func<IServerAddressesFeature, string[]> testUrls)
         {
             await RegisterAddresses_Success(addressInput, testUrls);
         }
@@ -43,16 +51,22 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
 
         [ConditionalTheory, MemberData(nameof(AddressRegistrationDataIPv6Port80))]
         [IPv6SupportedCondition]
-        [Port80SupportedCondition]
+        [PortSupportedCondition(80)]
         public async Task RegisterAddresses_IPv6Port80_Success(string addressInput, Func<IServerAddressesFeature, string[]> testUrls)
+        {
+            await RegisterAddresses_Success(addressInput, testUrls);
+        }
+
+        [ConditionalTheory, MemberData(nameof(AddressRegistrationDataIPv6Port443))]
+        [IPv6SupportedCondition]
+        [PortSupportedCondition(443)]
+        public async Task RegisterAddresses_IPv6Port443_Success(string addressInput, Func<IServerAddressesFeature, string[]> testUrls)
         {
             await RegisterAddresses_Success(addressInput, testUrls);
         }
 
         [ConditionalTheory, MemberData(nameof(AddressRegistrationDataIPv6ScopeId))]
         [IPv6SupportedCondition]
-        [OSSkipCondition(OperatingSystems.Linux, SkipReason = "HttpClient does not support IPv6 with scope ID on Linux (https://github.com/dotnet/corefx/issues/8235).")]
-        [OSSkipCondition(OperatingSystems.MacOSX, SkipReason = "HttpClient does not support IPv6 with scope ID on Mac (https://github.com/dotnet/corefx/issues/8235).")]
         public async Task RegisterAddresses_IPv6ScopeId_Success(string addressInput, Func<IServerAddressesFeature, string[]> testUrls)
         {
             await RegisterAddresses_Success(addressInput, testUrls);
@@ -61,7 +75,10 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
         private async Task RegisterAddresses_Success(string addressInput, Func<IServerAddressesFeature, string[]> testUrls)
         {
             var hostBuilder = new WebHostBuilder()
-                .UseKestrel()
+                .UseKestrel(options =>
+                {
+                    options.UseHttps(@"TestResources/testCert.pfx", "testPassword");
+                })
                 .UseUrls(addressInput)
                 .Configure(ConfigureEchoAddress);
 
@@ -69,18 +86,13 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
             {
                 host.Start();
 
-                using (var client = new HttpClient())
+                foreach (var testUrl in testUrls(host.ServerFeatures.Get<IServerAddressesFeature>()))
                 {
-                    foreach (var testUrl in testUrls(host.ServerFeatures.Get<IServerAddressesFeature>()))
-                    {
-                        var response = await client.GetAsync(testUrl);
-                        
-                        // Compare the response with the RequestMessage.RequestUri, rather than testUrl directly.
-                        // Required to handle IPv6 addresses with zone index, like "fe80::3%1"
-                        Assert.Equal(
-                            response.RequestMessage.RequestUri.ToString(),
-                            await response.Content.ReadAsStringAsync());
-                    }
+                    var response = await HttpClientSlim.GetStringAsync(testUrl, validateCertificate: false);
+
+                    // Compare the response with Uri.ToString(), rather than testUrl directly.
+                    // Required to handle IPv6 addresses with zone index, like "fe80::3%1"
+                    Assert.Equal(new Uri(testUrl).ToString(), response);
                 }
             }
         }
@@ -147,30 +159,33 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
                 var port2 = GetNextPort();
 
                 // Loopback
-                dataset.Add($"http://127.0.0.1:{port1}", _ => new[] { $"http://127.0.0.1:{port1}/" });
+                dataset.Add($"http://127.0.0.1:{port1};https://127.0.0.1:{port2}",
+                    _ => new[] { $"http://127.0.0.1:{port1}/", $"https://127.0.0.1:{port2}/" });
 
                 // Localhost
-                dataset.Add($"http://localhost:{port1}", _ => new[] { $"http://localhost:{port1}/", $"http://127.0.0.1:{port1}/" });
+                dataset.Add($"http://localhost:{port1};https://localhost:{port2}",
+                    _ => new[] { $"http://localhost:{port1}/", $"http://127.0.0.1:{port1}/",
+                                 $"https://localhost:{port2}/", $"https://127.0.0.1:{port2}/" });
 
                 // Any
-                dataset.Add($"http://*:{port1}/", _ => new[] { $"http://127.0.0.1:{port1}/" });
-                dataset.Add($"http://+:{port1}/", _ => new[] { $"http://127.0.0.1:{port1}/" });
-
-                // Multiple addresses
-                dataset.Add($"http://127.0.0.1:{port1};http://127.0.0.1:{port2}", _ => new[] { $"http://127.0.0.1:{port1}/", $"http://127.0.0.1:{port2}/" });
+                dataset.Add($"http://*:{port1}/;https://*:{port2}/",
+                    _ => new[] { $"http://127.0.0.1:{port1}/", $"https://127.0.0.1:{port2}/" });
+                dataset.Add($"http://+:{port1}/;https://+:{port2}/",
+                    _ => new[] { $"http://127.0.0.1:{port1}/", $"https://127.0.0.1:{port2}/" });
 
                 // Path after port
-                dataset.Add($"http://127.0.0.1:{port1}/base/path", _ => new[] { $"http://127.0.0.1:{port1}/base/path" });
+                dataset.Add($"http://127.0.0.1:{port1}/base/path;https://127.0.0.1:{port2}/base/path",
+                    _ => new[] { $"http://127.0.0.1:{port1}/base/path", $"https://127.0.0.1:{port2}/base/path" });
 
                 // Dynamic port and non-loopback addresses
-                dataset.Add("http://127.0.0.1:0/", GetTestUrls);
-                dataset.Add($"http://{Dns.GetHostName()}:0/", GetTestUrls);
+                dataset.Add("http://127.0.0.1:0/;https://127.0.0.1:0/", GetTestUrls);
+                dataset.Add($"http://{Dns.GetHostName()}:0/;https://{Dns.GetHostName()}:0/", GetTestUrls);
 
-                var ipv4Addresses = Dns.GetHostAddressesAsync(Dns.GetHostName()).Result
+                var ipv4Addresses = GetIPAddresses()
                     .Where(ip => ip.AddressFamily == AddressFamily.InterNetwork);
                 foreach (var ip in ipv4Addresses)
                 {
-                    dataset.Add($"http://{ip}:0/", GetTestUrls);
+                    dataset.Add($"http://{ip}:0/;https://{ip}:0/", GetTestUrls);
                 }
 
                 return dataset;
@@ -192,6 +207,21 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
             }
         }
 
+        public static TheoryData<string, Func<IServerAddressesFeature, string[]>> AddressRegistrationDataIPv4Port443
+        {
+            get
+            {
+                var dataset = new TheoryData<string, Func<IServerAddressesFeature, string[]>>();
+
+                // Default port for HTTPS (443)
+                dataset.Add("https://127.0.0.1", _ => new[] { "https://127.0.0.1/" });
+                dataset.Add("https://localhost", _ => new[] { "https://127.0.0.1/" });
+                dataset.Add("https://*", _ => new[] { "https://127.0.0.1/" });
+
+                return dataset;
+            }
+        }
+
         public static TheoryData<string, Func<IServerAddressesFeature, string[]>> AddressRegistrationDataIPv6
         {
             get
@@ -207,29 +237,38 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
                 var port2 = GetNextPort();
 
                 // Loopback
-                dataset.Add($"http://[::1]:{port1}/", _ => new[] { $"http://[::1]:{port1}/" });
+                dataset.Add($"http://[::1]:{port1}/;https://[::1]:{port2}/",
+                    _ => new[] { $"http://[::1]:{port1}/", $"https://[::1]:{port2}/" });
 
                 // Localhost
-                dataset.Add($"http://localhost:{port1}", _ => new[] { $"http://localhost:{port1}/", $"http://127.0.0.1:{port1}/", $"http://[::1]:{port1}/" });
+                dataset.Add($"http://localhost:{port1};https://localhost:{port2}",
+                    _ => new[] { $"http://localhost:{port1}/", $"http://127.0.0.1:{port1}/", $"http://[::1]:{port1}/",
+                                 $"https://localhost:{port2}/", $"https://127.0.0.1:{port2}/", $"https://[::1]:{port2}/" });
 
                 // Any
-                dataset.Add($"http://*:{port1}/", _ => new[] { $"http://127.0.0.1:{port1}/", $"http://[::1]:{port1}/" });
-                dataset.Add($"http://+:{port1}/", _ => new[] { $"http://127.0.0.1:{port1}/", $"http://[::1]:{port1}/" });
+                dataset.Add($"http://*:{port1}/;https://*:{port2}/",
+                    _ => new[] { $"http://127.0.0.1:{port1}/", $"http://[::1]:{port1}/",
+                                 $"https://127.0.0.1:{port2}/", $"https://[::1]:{port2}/" });
+                dataset.Add($"http://+:{port1}/;https://+:{port2}/",
+                    _ => new[] { $"http://127.0.0.1:{port1}/", $"http://[::1]:{port1}/",
+                                 $"https://127.0.0.1:{port2}/", $"https://[::1]:{port2}/" });
 
-                // Multiple addresses
-                dataset.Add($"http://127.0.0.1:{port1}/;http://[::1]:{port1}/", _ => new[] { $"http://127.0.0.1:{port1}/", $"http://[::1]:{port1}/" });
-                dataset.Add($"http://[::1]:{port1};http://[::1]:{port2}", _ => new[] { $"http://[::1]:{port1}/", $"http://[::1]:{port2}/" });
+                // Explicit IPv4 and IPv6 on same port
+                dataset.Add($"http://127.0.0.1:{port1}/;http://[::1]:{port1}/;https://127.0.0.1:{port2}/;https://[::1]:{port2}/",
+                    _ => new[] { $"http://127.0.0.1:{port1}/", $"http://[::1]:{port1}/",
+                                 $"https://127.0.0.1:{port2}/", $"https://[::1]:{port2}/" });
 
                 // Path after port
-                dataset.Add($"http://[::1]:{port1}/base/path", _ => new[] { $"http://[::1]:{port1}/base/path" });
+                dataset.Add($"http://[::1]:{port1}/base/path;https://[::1]:{port2}/base/path",
+                    _ => new[] { $"http://[::1]:{port1}/base/path", $"https://[::1]:{port2}/base/path" });
 
                 // Dynamic port and non-loopback addresses
-                var ipv6Addresses = Dns.GetHostAddressesAsync(Dns.GetHostName()).Result
+                var ipv6Addresses = GetIPAddresses()
                     .Where(ip => ip.AddressFamily == AddressFamily.InterNetworkV6)
                     .Where(ip => ip.ScopeId == 0);
                 foreach (var ip in ipv6Addresses)
                 {
-                    dataset.Add($"http://[{ip}]:0/", GetTestUrls);
+                    dataset.Add($"http://[{ip}]:0/;https://[{ip}]:0/", GetTestUrls);
                 }
 
                 return dataset;
@@ -251,6 +290,21 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
             }
         }
 
+        public static TheoryData<string, Func<IServerAddressesFeature, string[]>> AddressRegistrationDataIPv6Port443
+        {
+            get
+            {
+                var dataset = new TheoryData<string, Func<IServerAddressesFeature, string[]>>();
+
+                // Default port for HTTPS (443)
+                dataset.Add("https://[::1]", _ => new[] { "https://[::1]/" });
+                dataset.Add("https://localhost", _ => new[] { "https://127.0.0.1/", "https://[::1]/" });
+                dataset.Add("https://*", _ => new[] { "https://[::1]/" });
+
+                return dataset;
+            }
+        }
+
         public static TheoryData<string, Func<IServerAddressesFeature, string[]>> AddressRegistrationDataIPv6ScopeId
         {
             get
@@ -258,16 +312,24 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
                 var dataset = new TheoryData<string, Func<IServerAddressesFeature, string[]>>();
 
                 // Dynamic port
-                var ipv6Addresses = Dns.GetHostAddressesAsync(Dns.GetHostName()).Result
+                var ipv6Addresses = GetIPAddresses()
                     .Where(ip => ip.AddressFamily == AddressFamily.InterNetworkV6)
                     .Where(ip => ip.ScopeId != 0);
                 foreach (var ip in ipv6Addresses)
                 {
-                    dataset.Add($"http://[{ip}]:0/", GetTestUrls);
+                    dataset.Add($"http://[{ip}]:0/;https://[{ip}]:0/", GetTestUrls);
                 }
 
                 return dataset;
             }
+        }
+
+        private static IEnumerable<IPAddress> GetIPAddresses()
+        {
+            return NetworkInterface.GetAllNetworkInterfaces()
+                .Where(i => i.OperationalStatus == OperationalStatus.Up)
+                .SelectMany(i => i.GetIPProperties().UnicastAddresses)
+                .Select(a => a.Address);
         }
 
         private static string[] GetTestUrls(IServerAddressesFeature addressesFeature)
@@ -316,15 +378,22 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
         }
 
         [AttributeUsage(AttributeTargets.Method, AllowMultiple = false)]
-        private class Port80SupportedConditionAttribute : Attribute, ITestCondition
+        private class PortSupportedConditionAttribute : Attribute, ITestCondition
         {
-            private static readonly Lazy<bool> _port80Supported = new Lazy<bool>(CanBindToPort80);
+            private readonly int _port;
+            private readonly Lazy<bool> _portSupported;
+
+            public PortSupportedConditionAttribute(int port)
+            {
+                _port = port;
+                _portSupported = new Lazy<bool>(CanBindToPort);
+            }
 
             public bool IsMet
             {
                 get
                 {
-                    return _port80Supported.Value;
+                    return _portSupported.Value;
                 }
             }
 
@@ -332,17 +401,17 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
             {
                 get
                 {
-                    return "Cannot bind to port 80 on the host.";
+                    return $"Cannot bind to port {_port} on the host.";
                 }
             }
 
-            private static bool CanBindToPort80()
+            private bool CanBindToPort()
             {
                 try
                 {
                     using (var socket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp))
                     {
-                        socket.Bind(new IPEndPoint(IPAddress.Loopback, 80));
+                        socket.Bind(new IPEndPoint(IPAddress.Loopback, _port));
                         return true;
                     }
                 }
