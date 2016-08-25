@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Server.Kestrel;
 using Microsoft.AspNetCore.Server.Kestrel.Internal;
 using Microsoft.AspNetCore.Server.Kestrel.Internal.Http;
+using Microsoft.AspNetCore.Testing;
 
 namespace Microsoft.AspNetCore.Server.KestrelTests
 {
@@ -58,7 +59,7 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
 
         public TestConnection CreateConnection()
         {
-            return new TestConnection(this);
+            return new TestConnection(Port);
         }
 
         public void Dispose()

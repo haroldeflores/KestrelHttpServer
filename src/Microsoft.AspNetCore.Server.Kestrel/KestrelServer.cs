@@ -56,15 +56,17 @@ namespace Microsoft.AspNetCore.Server.Kestrel
 
         public void Start<TContext>(IHttpApplication<TContext> application)
         {
-            if (_disposables != null)
-            {
-                // The server has already started and/or has not been cleaned up yet
-                throw new InvalidOperationException("Server has already started.");
-            }
-            _disposables = new Stack<IDisposable>();
-
             try
             {
+                ValidateOptions();
+
+                if (_disposables != null)
+                {
+                    // The server has already started and/or has not been cleaned up yet
+                    throw new InvalidOperationException("Server has already started.");
+                }
+                _disposables = new Stack<IDisposable>();
+
                 var dateHeaderValueManager = new DateHeaderValueManager();
                 var trace = new KestrelTrace(_logger);
                 var engine = new KestrelEngine(new ServiceContext
@@ -92,10 +94,6 @@ namespace Microsoft.AspNetCore.Server.Kestrel
                         "ThreadCount must be positive.");
                 }
 
-                if (!Constants.ECONNRESET.HasValue)
-                {
-                    _logger.LogWarning("Unable to determine ECONNRESET value on this platform.");
-                }
                 if (!Constants.EADDRINUSE.HasValue)
                 {
                     _logger.LogWarning("Unable to determine EADDRINUSE value on this platform.");
@@ -182,8 +180,9 @@ namespace Microsoft.AspNetCore.Server.Kestrel
                     throw new InvalidOperationException("No recognized listening addresses were configured.");
                 }
             }
-            catch
+            catch (Exception ex)
             {
+                _logger.LogCritical(0, ex, "Unable to start Kestrel.");
                 Dispose();
                 throw;
             }
@@ -198,6 +197,16 @@ namespace Microsoft.AspNetCore.Server.Kestrel
                     _disposables.Pop().Dispose();
                 }
                 _disposables = null;
+            }
+        }
+
+        private void ValidateOptions()
+        {
+            if (Options.Limits.MaxRequestBufferSize.HasValue &&
+                Options.Limits.MaxRequestBufferSize < Options.Limits.MaxRequestLineSize)
+            {
+                throw new InvalidOperationException(
+                    $"Maximum request buffer size ({Options.Limits.MaxRequestBufferSize.Value}) must be greater than or equal to maximum request line size ({Options.Limits.MaxRequestLineSize}).");
             }
         }
     }
