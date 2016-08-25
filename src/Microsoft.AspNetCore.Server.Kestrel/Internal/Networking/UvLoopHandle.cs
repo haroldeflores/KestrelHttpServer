@@ -23,9 +23,9 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Networking
             _uv.loop_init(this);
         }
 
-        public void Run(int mode = 0)
+        public int Run(int mode = 0)
         {
-            _uv.run(this, mode);
+            return _uv.run(this, mode);
         }
 
         public void Stop()
