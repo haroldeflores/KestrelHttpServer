@@ -2,42 +2,41 @@
 // Licensed under the Apache License, Version 2.0. See License.txt in the project root for license information.
 
 using System;
-using System.Linq;
-using System.Reflection;
+using System.Collections.Generic;
 using Microsoft.AspNetCore.Server.Kestrel;
+using Microsoft.Extensions.Configuration;
 using Xunit;
 
 namespace Microsoft.AspNetCore.Server.KestrelTests
 {
     public class KestrelServerInformationTests
     {
-#pragma warning disable CS0618
         [Fact]
-        public void MaxRequestBufferSizeIsMarkedObsolete()
+        public void MaxRequestBufferSizeDefault()
         {
-            Assert.NotNull(typeof(KestrelServerOptions)
-                .GetProperty(nameof(KestrelServerOptions.MaxRequestBufferSize))
-                .GetCustomAttributes(false)
-                .OfType<ObsoleteAttribute>()
-                .SingleOrDefault());
+            Assert.Equal(1024 * 1024, (new KestrelServerOptions()).MaxRequestBufferSize);
         }
 
-        [Fact]
-        public void MaxRequestBufferSizeGetsLimitsProperty()
+        [Theory]
+        [InlineData(-1)]
+        [InlineData(0)]
+        public void MaxRequestBufferSizeInvalid(int value)
         {
-            var o = new KestrelServerOptions();
-            o.Limits.MaxRequestBufferSize = 42;
-            Assert.Equal(42, o.MaxRequestBufferSize);
+            Assert.Throws<ArgumentOutOfRangeException>(() =>
+            {
+                (new KestrelServerOptions()).MaxRequestBufferSize = value;
+            });
         }
 
-        [Fact]
-        public void MaxRequestBufferSizeSetsLimitsProperty()
+        [Theory]
+        [InlineData(null)]
+        [InlineData(1)]
+        public void MaxRequestBufferSizeValid(int? value)
         {
             var o = new KestrelServerOptions();
-            o.MaxRequestBufferSize = 42;
-            Assert.Equal(42, o.Limits.MaxRequestBufferSize);
+            o.MaxRequestBufferSize = value;
+            Assert.Equal(value, o.MaxRequestBufferSize);
         }
-#pragma warning restore CS0612
 
         [Fact]
         public void SetThreadCountUsingProcessorCount()
