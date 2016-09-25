@@ -1,8 +1,12 @@
 // Copyright (c) .NET Foundation. All rights reserved.
 // Licensed under the Apache License, Version 2.0. See License.txt in the project root for license information.
 
+using System;
 using System.Linq;
+using System.Net.Http;
 using System.Threading.Tasks;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Testing;
 using Xunit;
@@ -24,21 +28,17 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
         {
             var headers = MakeHeaders(headerCount);
 
-            using (var server = CreateServer(maxRequestHeadersTotalSize: headers.Length + extraLimit))
+            using (var host = BuildWebHost(options =>
             {
-                using (var connection = new TestConnection(server.Port))
+                options.Limits.MaxRequestHeadersTotalSize = headers.Length + extraLimit;
+            }))
+            {
+                host.Start();
+
+                using (var connection = new TestConnection(host.GetPort()))
                 {
                     await connection.SendEnd($"GET / HTTP/1.1\r\n{headers}\r\n");
-                    await connection.ReceiveEnd(
-                        "HTTP/1.1 200 OK",
-                        $"Date: {server.Context.DateHeaderValue}",
-                        "Transfer-Encoding: chunked",
-                        "",
-                        "c",
-                        "hello, world",
-                        "0",
-                        "",
-                        "");
+                    await connection.Receive($"HTTP/1.1 200 OK\r\n");
                 }
             }
         }
@@ -56,21 +56,17 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
         {
             var headers = MakeHeaders(headerCount);
 
-            using (var server = CreateServer(maxRequestHeaderCount: maxHeaderCount))
+            using (var host = BuildWebHost(options =>
             {
-                using (var connection = new TestConnection(server.Port))
+                options.Limits.MaxRequestHeaderCount = maxHeaderCount;
+            }))
+            {
+                host.Start();
+
+                using (var connection = new TestConnection(host.GetPort()))
                 {
                     await connection.SendEnd($"GET / HTTP/1.1\r\n{headers}\r\n");
-                    await connection.ReceiveEnd(
-                        "HTTP/1.1 200 OK",
-                        $"Date: {server.Context.DateHeaderValue}",
-                        "Transfer-Encoding: chunked",
-                        "",
-                        "c",
-                        "hello, world",
-                        "0",
-                        "",
-                        "");
+                    await connection.Receive($"HTTP/1.1 200 OK\r\n");
                 }
             }
         }
@@ -82,18 +78,17 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
         {
             var headers = MakeHeaders(headerCount);
 
-            using (var server = CreateServer(maxRequestHeadersTotalSize: headers.Length - 1))
+            using (var host = BuildWebHost(options =>
             {
-                using (var connection = new TestConnection(server.Port))
+                options.Limits.MaxRequestHeadersTotalSize = headers.Length - 1;
+            }))
+            {
+                host.Start();
+
+                using (var connection = new TestConnection(host.GetPort()))
                 {
                     await connection.SendAllTryEnd($"GET / HTTP/1.1\r\n{headers}\r\n");
-                    await connection.ReceiveForcedEnd(
-                        "HTTP/1.1 431 Request Header Fields Too Large",
-                        "Connection: close",
-                        $"Date: {server.Context.DateHeaderValue}",
-                        "Content-Length: 0",
-                        "",
-                        "");
+                    await connection.Receive($"HTTP/1.1 400 Bad Request\r\n");
                 }
             }
         }
@@ -106,18 +101,17 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
         {
             var headers = MakeHeaders(headerCount);
 
-            using (var server = CreateServer(maxRequestHeaderCount: maxHeaderCount))
+            using (var host = BuildWebHost(options =>
             {
-                using (var connection = new TestConnection(server.Port))
+                options.Limits.MaxRequestHeaderCount = maxHeaderCount;
+            }))
+            {
+                host.Start();
+
+                using (var connection = new TestConnection(host.GetPort()))
                 {
                     await connection.SendAllTryEnd($"GET / HTTP/1.1\r\n{headers}\r\n");
-                    await connection.ReceiveForcedEnd(
-                        "HTTP/1.1 431 Request Header Fields Too Large",
-                        "Connection: close",
-                        $"Date: {server.Context.DateHeaderValue}",
-                        "Content-Length: 0",
-                        "",
-                        "");
+                    await connection.Receive($"HTTP/1.1 400 Bad Request\r\n");
                 }
             }
         }
@@ -129,24 +123,18 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
                 .Select(i => $"Header-{i}: value{i}\r\n"));
         }
 
-        private TestServer CreateServer(int? maxRequestHeaderCount = null, int? maxRequestHeadersTotalSize = null)
+        private static IWebHost BuildWebHost(Action<KestrelServerOptions> options)
         {
-            var options = new KestrelServerOptions { AddServerHeader = false };
+            var host = new WebHostBuilder()
+                .UseKestrel(options)
+                .UseUrls("http://127.0.0.1:0/")
+                .Configure(app => app.Run(async context =>
+                {
+                    await context.Response.WriteAsync("hello, world");
+                }))
+                .Build();
 
-            if (maxRequestHeaderCount.HasValue)
-            {
-                options.Limits.MaxRequestHeaderCount = maxRequestHeaderCount.Value;
-            }
-
-            if (maxRequestHeadersTotalSize.HasValue)
-            {
-                options.Limits.MaxRequestHeadersTotalSize = maxRequestHeadersTotalSize.Value;
-            }
-
-            return new TestServer(async httpContext => await httpContext.Response.WriteAsync("hello, world"), new TestServiceContext
-            {
-                ServerOptions = options
-            });
+            return host;
         }
     }
 }

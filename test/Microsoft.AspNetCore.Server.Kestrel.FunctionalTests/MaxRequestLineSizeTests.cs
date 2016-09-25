@@ -1,7 +1,10 @@
 ﻿// Copyright (c) .NET Foundation. All rights reserved.
 // Licensed under the Apache License, Version 2.0. See License.txt in the project root for license information.
 
+using System;
 using System.Threading.Tasks;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Testing;
 using Xunit;
@@ -27,21 +30,17 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
         {
             var maxRequestLineSize = limit;
 
-            using (var server = CreateServer(limit))
+            using (var host = BuildWebHost(options =>
             {
-                using (var connection = new TestConnection(server.Port))
+                options.Limits.MaxRequestLineSize = maxRequestLineSize;
+            }))
+            {
+                host.Start();
+
+                using (var connection = new TestConnection(host.GetPort()))
                 {
                     await connection.SendEnd($"{requestLine}\r\n");
-                    await connection.ReceiveEnd(
-                        "HTTP/1.1 200 OK",
-                        $"Date: {server.Context.DateHeaderValue}",
-                        "Transfer-Encoding: chunked",
-                        "",
-                        "c",
-                        "hello, world",
-                        "0",
-                        "",
-                        "");
+                    await connection.Receive($"HTTP/1.1 200 OK\r\n");
                 }
             }
         }
@@ -53,35 +52,33 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
         [InlineData("DELETE /a%20b%20c/d%20e?f=ghi HTTP/1.1\r\n")]
         public async Task ServerRejectsRequestLineExceedingLimit(string requestLine)
         {
-            using (var server = CreateServer(requestLine.Length - 1))
+            using (var host = BuildWebHost(options =>
             {
-                using (var connection = new TestConnection(server.Port))
+                options.Limits.MaxRequestLineSize = requestLine.Length - 1; // stop short of the '\n'
+            }))
+            {
+                host.Start();
+
+                using (var connection = new TestConnection(host.GetPort()))
                 {
                     await connection.SendAllTryEnd($"{requestLine}\r\n");
-                    await connection.Receive(
-                        "HTTP/1.1 414 URI Too Long",
-                        "Connection: close",
-                        $"Date: {server.Context.DateHeaderValue}",
-                        "Content-Length: 0",
-                        "",
-                        "");
+                    await connection.Receive($"HTTP/1.1 400 Bad Request\r\n");
                 }
             }
         }
 
-        private TestServer CreateServer(int maxRequestLineSize)
+        private IWebHost BuildWebHost(Action<KestrelServerOptions> options)
         {
-            return new TestServer(async httpContext => await httpContext.Response.WriteAsync("hello, world"), new TestServiceContext
-            {
-                ServerOptions = new KestrelServerOptions
+            var host = new WebHostBuilder()
+                .UseKestrel(options)
+                .UseUrls("http://127.0.0.1:0/")
+                .Configure(app => app.Run(async context =>
                 {
-                    AddServerHeader = false,
-                    Limits =
-                    {
-                        MaxRequestLineSize = maxRequestLineSize
-                    }
-                }
-            });
+                    await context.Response.WriteAsync("hello, world");
+                }))
+                .Build();
+
+            return host;
         }
     }
 }
