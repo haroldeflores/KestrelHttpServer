@@ -10,7 +10,6 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Infrastructure
         public const int ListenBacklog = 128;
 
         public const int EOF = -4095;
-        public static readonly int? ECONNRESET = GetECONNRESET();
         public static readonly int? EADDRINUSE = GetEADDRINUSE();
 
         /// <summary>
@@ -18,30 +17,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Infrastructure
         /// </summary>
         public const string UnixPipeHostPrefix = "unix:/";
 
-        /// <summary>
-        /// DateTime format string for RFC1123. See  https://msdn.microsoft.com/en-us/library/az4se3k1(v=vs.110).aspx#RFC1123
-        /// for info on the format.
-        /// </summary>
-        public const string RFC1123DateFormat = "r";
-
         public const string ServerName = "Kestrel";
-
-        private static int? GetECONNRESET()
-        {
-            if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
-            {
-               return -4077;
-            }
-            else if (RuntimeInformation.IsOSPlatform(OSPlatform.Linux))
-            {
-                return -104;
-            }
-            else if (RuntimeInformation.IsOSPlatform(OSPlatform.OSX))
-            {
-                return -54;
-            }
-            return null;
-        }
 
         private static int? GetEADDRINUSE()
         {

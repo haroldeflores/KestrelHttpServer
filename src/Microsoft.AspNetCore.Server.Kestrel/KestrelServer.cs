@@ -3,6 +3,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Reflection;
 using Microsoft.AspNetCore.Hosting;
@@ -56,15 +57,22 @@ namespace Microsoft.AspNetCore.Server.Kestrel
 
         public void Start<TContext>(IHttpApplication<TContext> application)
         {
-            if (_disposables != null)
-            {
-                // The server has already started and/or has not been cleaned up yet
-                throw new InvalidOperationException("Server has already started.");
-            }
-            _disposables = new Stack<IDisposable>();
-
             try
             {
+                if (!BitConverter.IsLittleEndian)
+                {
+                    throw new PlatformNotSupportedException("Kestrel does not support big-endian architectures.");
+                }
+
+                ValidateOptions();
+
+                if (_disposables != null)
+                {
+                    // The server has already started and/or has not been cleaned up yet
+                    throw new InvalidOperationException("Server has already started.");
+                }
+                _disposables = new Stack<IDisposable>();
+
                 var dateHeaderValueManager = new DateHeaderValueManager();
                 var trace = new KestrelTrace(_logger);
                 var engine = new KestrelEngine(new ServiceContext
@@ -92,10 +100,6 @@ namespace Microsoft.AspNetCore.Server.Kestrel
                         "ThreadCount must be positive.");
                 }
 
-                if (!Constants.ECONNRESET.HasValue)
-                {
-                    _logger.LogWarning("Unable to determine ECONNRESET value on this platform.");
-                }
                 if (!Constants.EADDRINUSE.HasValue)
                 {
                     _logger.LogWarning("Unable to determine EADDRINUSE value on this platform.");
@@ -111,8 +115,19 @@ namespace Microsoft.AspNetCore.Server.Kestrel
 
                     if (!parsedAddress.Host.Equals("localhost", StringComparison.OrdinalIgnoreCase))
                     {
-                        _disposables.Push(engine.CreateServer(
-                            parsedAddress));
+                        try
+                        {
+                            _disposables.Push(engine.CreateServer(parsedAddress));
+                        }
+                        catch (AggregateException ex)
+                        {
+                            if ((ex.InnerException as UvException)?.StatusCode == Constants.EADDRINUSE)
+                            {
+                                throw new IOException($"Failed to bind to address {parsedAddress}: address already in use.", ex);
+                            }
+
+                            throw;
+                        }
                     }
                     else
                     {
@@ -122,24 +137,22 @@ namespace Microsoft.AspNetCore.Server.Kestrel
                         }
 
                         var ipv4Address = parsedAddress.WithHost("127.0.0.1");
-                        var exceptions = new List<UvException>();
+                        var exceptions = new List<Exception>();
 
                         try
                         {
                             _disposables.Push(engine.CreateServer(ipv4Address));
                         }
-                        catch (AggregateException ex)
+                        catch (AggregateException ex) when (ex.InnerException is UvException)
                         {
-                            var uvException = ex.InnerException as UvException;
-
-                            if (uvException != null && uvException.StatusCode != Constants.EADDRINUSE)
+                            if ((ex.InnerException as UvException).StatusCode == Constants.EADDRINUSE)
                             {
-                                _logger.LogWarning(0, ex, $"Unable to bind to {parsedAddress.ToString()} on the IPv4 loopback interface.");
-                                exceptions.Add(uvException);
+                                throw new IOException($"Failed to bind to address {parsedAddress.ToString()} on the IPv4 loopback interface: port already in use.", ex);
                             }
                             else
                             {
-                                throw;
+                                _logger.LogWarning(0, ex, $"Unable to bind to {parsedAddress.ToString()} on the IPv4 loopback interface.");
+                                exceptions.Add(ex.InnerException);
                             }
                         }
 
@@ -149,26 +162,22 @@ namespace Microsoft.AspNetCore.Server.Kestrel
                         {
                             _disposables.Push(engine.CreateServer(ipv6Address));
                         }
-                        catch (AggregateException ex)
+                        catch (AggregateException ex) when (ex.InnerException is UvException)
                         {
-                            var uvException = ex.InnerException as UvException;
-
-                            if (uvException != null && uvException.StatusCode != Constants.EADDRINUSE)
+                            if ((ex.InnerException as UvException).StatusCode == Constants.EADDRINUSE)
                             {
-                                _logger.LogWarning(0, ex, $"Unable to bind to {parsedAddress.ToString()} on the IPv6 loopback interface.");
-                                exceptions.Add(uvException);
+                                throw new IOException($"Failed to bind to address {parsedAddress.ToString()} on the IPv6 loopback interface: port already in use.", ex);
                             }
                             else
                             {
-                                throw;
+                                _logger.LogWarning(0, ex, $"Unable to bind to {parsedAddress.ToString()} on the IPv6 loopback interface.");
+                                exceptions.Add(ex.InnerException);
                             }
                         }
 
                         if (exceptions.Count == 2)
                         {
-                            var ex = new AggregateException(exceptions);
-                            _logger.LogError(0, ex, $"Unable to bind to {parsedAddress.ToString()} on any loopback interface.");
-                            throw ex;
+                            throw new IOException($"Failed to bind to address {parsedAddress.ToString()}.", new AggregateException(exceptions));
                         }
                     }
 
@@ -182,8 +191,9 @@ namespace Microsoft.AspNetCore.Server.Kestrel
                     throw new InvalidOperationException("No recognized listening addresses were configured.");
                 }
             }
-            catch
+            catch (Exception ex)
             {
+                _logger.LogCritical(0, ex, "Unable to start Kestrel.");
                 Dispose();
                 throw;
             }
@@ -198,6 +208,16 @@ namespace Microsoft.AspNetCore.Server.Kestrel
                     _disposables.Pop().Dispose();
                 }
                 _disposables = null;
+            }
+        }
+
+        private void ValidateOptions()
+        {
+            if (Options.Limits.MaxRequestBufferSize.HasValue &&
+                Options.Limits.MaxRequestBufferSize < Options.Limits.MaxRequestLineSize)
+            {
+                throw new InvalidOperationException(
+                    $"Maximum request buffer size ({Options.Limits.MaxRequestBufferSize.Value}) must be greater than or equal to maximum request line size ({Options.Limits.MaxRequestLineSize}).");
             }
         }
     }
