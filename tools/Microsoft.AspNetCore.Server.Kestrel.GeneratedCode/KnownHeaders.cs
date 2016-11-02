@@ -14,53 +14,6 @@ namespace Microsoft.AspNetCore.Server.Kestrel.GeneratedCode
             return values.Any() ? values.Select(formatter).Aggregate((a, b) => a + b) : "";
         }
 
-        static string If(bool condition, Func<string> formatter)
-        {
-            return condition ? formatter() : "";
-        }
-
-        static string AppendSwitch(IEnumerable<IGrouping<int, KnownHeader>> values, string className, bool handleUnknown = false) => 
-            $@"fixed (byte* ptr = &keyBytes[keyOffset])
-            {{
-                var pUB = ptr;
-                var pUL = (ulong*)pUB;
-                var pUI = (uint*)pUB;
-                var pUS = (ushort*)pUB;
-                switch (keyLength)
-                {{{Each(values, byLength => $@"
-                    case {byLength.Key}:
-                        {{{Each(byLength, header => $@"
-                            if ({header.EqualIgnoreCaseBytes()})
-                            {{
-                                if ({header.TestBit()})
-                                {{
-                                    _headers._{header.Identifier} = AppendValue(_headers._{header.Identifier}, value);
-                                }}
-                                else
-                                {{{If(className == "FrameResponseHeaders" && header.Identifier == "ContentLength", () => @"
-                                    _contentLength = ParseContentLength(value);")}
-                                    {header.SetBit()};
-                                    _headers._{header.Identifier} = new StringValues(value);{(header.EnhancedSetter == false ? "" : $@"
-                                    _headers._raw{header.Identifier} = null;")}
-                                }}
-                                return;
-                            }}
-                        ")}}}
-                        break;
-                ")}}}
-
-                {(handleUnknown ? $@"
-                    key = new string('\0', keyLength);
-                    fixed(char *keyBuffer = key)
-                    {{
-                        if (!AsciiUtilities.TryGetAsciiString(ptr, keyBuffer, keyLength))
-                        {{
-                            throw BadHttpRequestException.GetException(RequestRejectionReason.InvalidCharactersInHeaderName);
-                        }}
-                    }}
-                ": "")}
-            }}";
-
         class KnownHeader
         {
             public string Name { get; set; }
@@ -71,11 +24,9 @@ namespace Microsoft.AspNetCore.Server.Kestrel.GeneratedCode
             public int BytesOffset { get; set; }
             public int BytesCount { get; set; }
             public bool EnhancedSetter { get; set; }
-            public bool PrimaryHeader { get; set; }
             public string TestBit() => $"((_bits & {1L << Index}L) != 0)";
             public string SetBit() => $"_bits |= {1L << Index}L";
             public string ClearBit() => $"_bits &= ~{1L << Index}L";
-            
             public string EqualIgnoreCaseBytes()
             {
                 var result = "";
@@ -124,21 +75,6 @@ namespace Microsoft.AspNetCore.Server.Kestrel.GeneratedCode
 
         public static string GeneratedFile()
         {
-            var requestPrimaryHeaders = new[]
-            {
-                "Accept",
-                "Host",
-                "User-Agent"
-
-            };
-            var responsePrimaryHeaders = new[]
-            {
-                "Connection",
-                "Date",
-                "Content-Length",
-                "Content-Type",
-                "Server",
-            };
             var commonHeaders = new[]
             {
                 "Cache-Control",
@@ -195,8 +131,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.GeneratedCode
             }).Concat(corsRequestHeaders).Select((header, index) => new KnownHeader
             {
                 Name = header,
-                Index = index,
-                PrimaryHeader = requestPrimaryHeaders.Contains(header)
+                Index = index
             }).ToArray();
             var enhancedHeaders = new[]
             {
@@ -232,8 +167,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.GeneratedCode
             {
                 Name = header,
                 Index = index,
-                EnhancedSetter = enhancedHeaders.Contains(header),
-                PrimaryHeader = responsePrimaryHeaders.Contains(header)
+                EnhancedSetter = enhancedHeaders.Contains(header)
             }).ToArray();
             var loops = new[]
             {
@@ -294,8 +228,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
                 return StringValues.Empty;
             }}
             set
-            {{{If(loop.ClassName == "FrameResponseHeaders" && header.Identifier == "ContentLength", () => @"
-                _contentLength = ParseContentLength(value);")}
+            {{
                 {header.SetBit()};
                 _headers._{header.Identifier} = value; {(header.EnhancedSetter == false ? "" : $@"
                 _headers._raw{header.Identifier} = null;")}
@@ -303,8 +236,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
         }}")}
         {Each(loop.Headers.Where(header => header.EnhancedSetter), header => $@"
         public void SetRaw{header.Identifier}(StringValues value, byte[] raw)
-        {{{If(loop.ClassName == "FrameResponseHeaders" && header.Identifier == "ContentLength", () => @"
-            _contentLength = ParseContentLength(value);")}
+        {{
             {header.SetBit()};
             _headers._{header.Identifier} = value;
             _headers._raw{header.Identifier} = raw;
@@ -372,8 +304,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
                 case {byLength.Key}:
                     {{{Each(byLength, header => $@"
                         if (""{header.Name}"".Equals(key, StringComparison.OrdinalIgnoreCase))
-                        {{{If(loop.ClassName == "FrameResponseHeaders" && header.Identifier == "ContentLength", () => @"
-                            _contentLength = ParseContentLength(value);")}
+                        {{
                             {header.SetBit()};
                             _headers._{header.Identifier} = value;{(header.EnhancedSetter == false ? "" : $@"
                             _headers._raw{header.Identifier} = null;")}
@@ -397,9 +328,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
                             if ({header.TestBit()})
                             {{
                                 ThrowDuplicateKeyException();
-                            }}{
-                            If(loop.ClassName == "FrameResponseHeaders" && header.Identifier == "ContentLength", () => @"
-                            _contentLength = ParseContentLength(value);")}
+                            }}
                             {header.SetBit()};
                             _headers._{header.Identifier} = value;{(header.EnhancedSetter == false ? "" : $@"
                             _headers._raw{header.Identifier} = null;")}
@@ -420,8 +349,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
                         if (""{header.Name}"".Equals(key, StringComparison.OrdinalIgnoreCase))
                         {{
                             if ({header.TestBit()})
-                            {{{If(loop.ClassName == "FrameResponseHeaders" && header.Identifier == "ContentLength", () => @"
-                                _contentLength = null;")}
+                            {{
                                 {header.ClearBit()};
                                 _headers._{header.Identifier} = StringValues.Empty;{(header.EnhancedSetter == false ? "" : $@"
                                 _headers._raw{header.Identifier} = null;")}
@@ -438,26 +366,10 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
             return MaybeUnknown?.Remove(key) ?? false;
         }}
         protected override void ClearFast()
-        {{            
+        {{
+            _bits = 0;
+            _headers = default(HeaderReferences);
             MaybeUnknown?.Clear();
-            {(loop.ClassName == "FrameResponseHeaders" ? "_contentLength = null;" : "")}
-            if(FrameHeaders.BitCount(_bits) > 12)
-            {{
-                _headers = default(HeaderReferences);
-                _bits = 0;
-                return;
-            }}
-            {Each(loop.Headers.OrderBy(h => !h.PrimaryHeader), header => $@"
-            if ({header.TestBit()})
-            {{
-                _headers._{header.Identifier} = default(StringValues);
-                {header.ClearBit()};
-                if(_bits == 0)
-                {{
-                    return;
-                }}
-            }}
-            ")}
         }}
 
         protected override void CopyToFast(KeyValuePair<string, StringValues>[] array, int arrayIndex)
@@ -483,8 +395,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
         {(loop.ClassName == "FrameResponseHeaders" ? $@"
         protected void CopyToFast(ref MemoryPoolIterator output)
         {{
-            var tempBits = _bits;
-            {Each(loop.Headers.OrderBy(h => !h.PrimaryHeader), header => $@"
+            {Each(loop.Headers, header => $@"
                 if ({header.TestBit()})
                 {{ {(header.EnhancedSetter == false ? "" : $@"
                     if (_headers._raw{header.Identifier} != null)
@@ -500,29 +411,49 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
                                 output.CopyFromAscii(value);
                             }}
                         }}
-
-                    tempBits &= ~{1L << header.Index}L;
-                    if(tempBits == 0)
-                    {{
-                        return;
-                    }}
                 }}
             ")}
-        }}
-        
-        " : "")}
+        }}" : "")}
         {(loop.ClassName == "FrameRequestHeaders" ? $@"
         public unsafe void Append(byte[] keyBytes, int keyOffset, int keyLength, string value)
         {{
-            {AppendSwitch(loop.Headers.Where(h => h.PrimaryHeader).GroupBy(x => x.Name.Length), loop.ClassName)}
-            
-            AppendNonPrimaryHeaders(keyBytes, keyOffset, keyLength, value);
-        }}
-        
-        private unsafe void AppendNonPrimaryHeaders(byte[] keyBytes, int keyOffset, int keyLength, string value)
-        {{
-            string key;
-            {AppendSwitch(loop.Headers.Where(h => !h.PrimaryHeader).GroupBy(x => x.Name.Length), loop.ClassName, true)}
+            var key = new string('\0', keyLength);
+            fixed (byte* ptr = &keyBytes[keyOffset])
+            {{
+                var pUB = ptr;
+                var pUL = (ulong*)pUB;
+                var pUI = (uint*)pUB;
+                var pUS = (ushort*)pUB;
+                switch (keyLength)
+                {{{Each(loop.HeadersByLength, byLength => $@"
+                    case {byLength.Key}:
+                        {{{Each(byLength, header => $@"
+                            if ({header.EqualIgnoreCaseBytes()})
+                            {{
+                                if ({header.TestBit()})
+                                {{
+                                    _headers._{header.Identifier} = AppendValue(_headers._{header.Identifier}, value);
+                                }}
+                                else
+                                {{
+                                    {header.SetBit()};
+                                    _headers._{header.Identifier} = new StringValues(value);{(header.EnhancedSetter == false ? "" : $@"
+                                    _headers._raw{header.Identifier} = null;")}
+                                }}
+                                return;
+                            }}
+                        ")}}}
+                        break;
+                ")}}}
+
+                fixed(char *keyBuffer = key)
+                {{
+                    if (!AsciiUtilities.TryGetAsciiString(ptr, keyBuffer, keyLength))
+                    {{
+                        throw new BadHttpRequestException(""Invalid characters in header name"");
+                    }}
+                }}
+            }}
 
             StringValues existing;
             Unknown.TryGetValue(key, out existing);

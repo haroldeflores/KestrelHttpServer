@@ -6,7 +6,6 @@ using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Server.Kestrel.Internal.Infrastructure;
-using Microsoft.Extensions.Internal;
 
 namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
 {
@@ -14,7 +13,6 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
     {
         private MessageBody _body;
         private FrameStreamState _state;
-        private Exception _error;
 
         public FrameRequestStream()
         {
@@ -55,7 +53,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
         public override Task FlushAsync(CancellationToken cancellationToken)
         {
             // No-op.
-            return TaskCache.CompletedTask;
+            return TaskUtilities.CompletedTask;
         }
 
         public override long Seek(long offset, SeekOrigin origin)
@@ -77,6 +75,8 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
 #if NET451
         public override IAsyncResult BeginRead(byte[] buffer, int offset, int count, AsyncCallback callback, object state)
         {
+            ValidateState(default(CancellationToken));
+
             var task = ReadAsync(buffer, offset, count, default(CancellationToken), state);
             if (callback != null)
             {
@@ -92,9 +92,11 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
 
         private Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken, object state)
         {
+            ValidateState(cancellationToken);
+
             var tcs = new TaskCompletionSource<int>(state);
-            var task = ReadAsync(buffer, offset, count, cancellationToken);
-            task.ContinueWith((task2, state2) =>
+            var task = _body.ReadAsync(new ArraySegment<byte>(buffer, offset, count), cancellationToken);
+            task.AsTask().ContinueWith((task2, state2) =>
             {
                 var tcs2 = (TaskCompletionSource<int>)state2;
                 if (task2.IsCanceled)
@@ -119,26 +121,8 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
             var task = ValidateState(cancellationToken);
             if (task == null)
             {
-                return _body.ReadAsync(new ArraySegment<byte>(buffer, offset, count), cancellationToken);
-            }
-            return task;
-        }
-
-        public override Task CopyToAsync(Stream destination, int bufferSize, CancellationToken cancellationToken)
-        {
-            if (destination == null)
-            {
-                throw new ArgumentNullException(nameof(destination));
-            }
-            if (bufferSize <= 0)
-            {
-                throw new ArgumentException($"{nameof(bufferSize)} must be positive.", nameof(bufferSize));
-            }
-
-            var task = ValidateState(cancellationToken);
-            if (task == null)
-            {
-                return _body.CopyToAsync(destination, cancellationToken);
+                // Needs .AsTask to match Stream's Async method return types
+                return _body.ReadAsync(new ArraySegment<byte>(buffer, offset, count), cancellationToken).AsTask();
             }
             return task;
         }
@@ -179,15 +163,13 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
             _body = null;
         }
 
-        public void Abort(Exception error = null)
+        public void Abort()
         {
             // We don't want to throw an ODE until the app func actually completes.
-            // If the request is aborted, we throw an TaskCanceledException instead,
-            // unless error is not null, in which case we throw it.
+            // If the request is aborted, we throw an TaskCanceledException instead.
             if (_state != FrameStreamState.Closed)
             {
                 _state = FrameStreamState.Aborted;
-                _error = error;
             }
         }
 
@@ -204,9 +186,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
                 case FrameStreamState.Closed:
                     throw new ObjectDisposedException(nameof(FrameRequestStream));
                 case FrameStreamState.Aborted:
-                    return _error != null ?
-                        TaskUtilities.GetFaultedTask(_error) :
-                        TaskUtilities.GetCancelledZeroTask();
+                    return TaskUtilities.GetCancelledZeroTask();
             }
             return null;
         }
