@@ -1,7 +1,7 @@
 using Microsoft.AspNetCore.Server.Kestrel.Internal;
 using Microsoft.Extensions.Logging;
 
-namespace Microsoft.AspNetCore.Testing
+namespace Microsoft.AspNetCore.Server.KestrelTests
 {
     public class TestKestrelTrace : KestrelTrace
     {
