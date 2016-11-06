@@ -4,7 +4,6 @@
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Features;
-using Microsoft.AspNetCore.Testing;
 using Xunit;
 
 namespace Microsoft.AspNetCore.Server.KestrelTests
@@ -28,7 +27,7 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
                 using (var connection = server.CreateConnection())
                 {
                     await connection.SendEnd(
-                        "GET /%41%CC%8A/A/../B/%41%CC%8A HTTP/1.1",
+                        "GET /%41%CC%8A/A/../B/%41%CC%8A HTTP/1.0",
                         "",
                         "");
                     await connection.ReceiveEnd(
@@ -72,7 +71,7 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
                 using (var connection = server.CreateConnection())
                 {
                     await connection.SendEnd(
-                        $"GET {requestTarget} HTTP/1.1",
+                        $"GET {requestTarget} HTTP/1.0",
                         "",
                         "");
                     await connection.ReceiveEnd(
@@ -116,7 +115,7 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
                 using (var connection = server.CreateConnection())
                 {
                     await connection.SendEnd(
-                        $"GET {requestTarget} HTTP/1.1",
+                        $"GET {requestTarget} HTTP/1.0",
                         "",
                         "");
                     await connection.ReceiveEnd(

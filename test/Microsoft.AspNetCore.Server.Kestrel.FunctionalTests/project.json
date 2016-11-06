@@ -1,48 +1,43 @@
 {
-  "version": "1.1.0-*",
+  "version": "1.0.0-*",
   "dependencies": {
-    "dotnet-test-xunit": "2.2.0-*",
-    "Microsoft.AspNetCore.Http.Abstractions": "1.1.0-*",
-    "Microsoft.AspNetCore.Server.Kestrel": "1.1.0-*",
-    "Microsoft.AspNetCore.Server.Kestrel.Https": "1.1.0-*",
-    "Microsoft.AspNetCore.Testing": "1.1.0-*",
-    "Microsoft.Extensions.Logging.Testing": "1.1.0-*",
-    "Moq": "4.6.36-*",
+    "dotnet-test-xunit": "1.0.0-rc3-000000-01",
+    "Microsoft.AspNetCore.Http.Abstractions": "1.0.1",
+    "Microsoft.AspNetCore.Server.Kestrel": "1.0.2",
+    "Microsoft.AspNetCore.Server.Kestrel.Https": "1.0.2",
+    "Microsoft.AspNetCore.Testing": "1.0.1",
+    "Microsoft.Extensions.Logging.Console": "1.0.1",
     "Newtonsoft.Json": "9.0.1",
-    "xunit": "2.2.0-*",
-    "Microsoft.CodeCoverage": {
-      "type": "build",
-      "version": "1.0.1"
-    }
+    "xunit": "2.1.0"
   },
   "frameworks": {
-    "netcoreapp1.1": {
+    "netcoreapp1.0": {
       "dependencies": {
         "Microsoft.NETCore.App": {
-          "version": "1.1.0-*",
+          "version": "1.0.0",
           "type": "platform"
         },
-        "System.Net.Http.WinHttpHandler": "4.3.0-*",
-        "System.Net.NetworkInformation": "4.3.0-*",
-        "System.Runtime.Serialization.Primitives": "4.3.0-*"
+        "System.Net.Http": "4.1.0",
+        "System.Net.Http.WinHttpHandler": "4.0.0",
+        "System.Runtime.Serialization.Primitives": "4.1.1"
       },
-      "imports": "dnxcore50"
+      "imports": [
+        "portable-dnxcore50+net45+win8+wp8+wpa81",
+        "dotnet",
+        "portable-net45+win8"
+      ]
     },
     "net451": {
+      "dependencies": {
+        "xunit.runner.console": "2.1.0"
+      },
       "frameworkAssemblies": {
         "System.Net.Http": "4.0.0.0"
-      },
-      "imports": "dnx451"
+      }
     }
   },
   "buildOptions": {
     "allowUnsafe": true,
-    "compile": {
-      "include": [
-        "../shared/**/*.cs"
-      ]
-    },
-    "keyFile": "../../tools/Key.snk",
     "copyToOutput": {
       "include": "TestResources/testCert.pfx"
     }

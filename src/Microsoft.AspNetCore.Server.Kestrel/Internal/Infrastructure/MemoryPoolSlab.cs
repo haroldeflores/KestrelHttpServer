@@ -5,7 +5,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Infrastructure
 {
     /// <summary>
     /// Slab tracking object used by the byte buffer memory pool. A slab is a large allocation which is divided into smaller blocks. The
-    /// individual blocks are then treated as independent array segments.
+    /// individual blocks are then treated as independant array segments.
     /// </summary>
     public class MemoryPoolSlab : IDisposable
     {
@@ -61,8 +61,6 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Infrastructure
         {
             if (!_disposedValue)
             {
-                _disposedValue = true;
-
                 if (disposing)
                 {
                     // N/A: dispose managed state (managed objects).
@@ -74,6 +72,8 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Infrastructure
 
                 // set large fields to null.
                 Array = null;
+
+                _disposedValue = true;
             }
         }
 

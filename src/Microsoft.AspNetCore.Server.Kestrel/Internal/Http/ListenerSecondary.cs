@@ -12,7 +12,7 @@ using Microsoft.Extensions.Logging;
 namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
 {
     /// <summary>
-    /// A secondary listener is delegated requests from a primary listener via a named pipe or
+    /// A secondary listener is delegated requests from a primary listener via a named pipe or 
     /// UNIX domain socket.
     /// </summary>
     public abstract class ListenerSecondary : ListenerContext, IAsyncDisposable
@@ -29,8 +29,6 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
 
         UvPipeHandle DispatchPipe { get; set; }
 
-        public IKestrelTrace Log => ServiceContext.Log;
-
         public Task StartAsync(
             string pipeName,
             ServerAddress address,
@@ -41,6 +39,8 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
 
             ServerAddress = address;
             Thread = thread;
+            ConnectionManager = new ConnectionManager(thread);
+
             DispatchPipe = new UvPipeHandle(Log);
 
             var tcs = new TaskCompletionSource<int>(this);
@@ -180,12 +180,27 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
 
                     listener._closed = true;
 
+                    listener.ConnectionManager.WalkConnectionsAndClose();
+                }, this).ConfigureAwait(false);
+
+                await ConnectionManager.WaitForConnectionCloseAsync().ConfigureAwait(false);
+
+                await Thread.PostAsync(state =>
+                {
+                    var listener = (ListenerSecondary)state;
+                    var writeReqPool = listener.WriteReqPool;
+                    while (writeReqPool.Count > 0)
+                    {
+                        writeReqPool.Dequeue().Dispose();
+                    }
                 }, this).ConfigureAwait(false);
             }
             else
             {
                 FreeBuffer();
             }
+
+            Memory.Dispose();
         }
     }
 }

@@ -4,26 +4,25 @@
 using System;
 using System.Threading;
 using System.Threading.Tasks;
-using Microsoft.AspNetCore.Server.Kestrel;
-using Microsoft.AspNetCore.Server.Kestrel.Internal;
 using Microsoft.AspNetCore.Server.Kestrel.Internal.Http;
 
 namespace Microsoft.AspNetCore.Server.KestrelTests.TestHelpers
 {
     public class MockConnection : Connection, IDisposable
     {
-        private readonly TaskCompletionSource<object> _socketClosedTcs = new TaskCompletionSource<object>();
+        private TaskCompletionSource<object> _socketClosedTcs = new TaskCompletionSource<object>();
 
-        public MockConnection(KestrelServerOptions options)
+        public MockConnection()
         {
-            ConnectionControl = this;
             RequestAbortedSource = new CancellationTokenSource();
-            ListenerContext = new ListenerContext(new ServiceContext { ServerOptions = options });
         }
 
-        public override void Abort(Exception error = null)
+        public override void Abort()
         {
-            RequestAbortedSource?.Cancel();
+            if (RequestAbortedSource != null)
+            {
+                RequestAbortedSource.Cancel();
+            }
         }
 
         public override void OnSocketClosed()
@@ -33,7 +32,13 @@ namespace Microsoft.AspNetCore.Server.KestrelTests.TestHelpers
 
         public CancellationTokenSource RequestAbortedSource { get; }
 
-        public Task SocketClosed => _socketClosedTcs.Task;
+        public Task SocketClosed
+        {
+            get
+            {
+                return _socketClosedTcs.Task;
+            }
+        }
 
         public void Dispose()
         {
