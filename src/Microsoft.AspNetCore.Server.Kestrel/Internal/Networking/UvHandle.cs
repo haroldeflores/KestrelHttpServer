@@ -17,7 +17,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Networking
         {
         }
 
-        protected void CreateHandle(
+        unsafe protected void CreateHandle(
             Libuv uv,
             int threadId,
             int size,

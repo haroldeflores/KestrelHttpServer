@@ -1,6 +1,7 @@
 // Copyright (c) .NET Foundation. All rights reserved.
 // Licensed under the Apache License, Version 2.0. See License.txt in the project root for license information.
 
+using Microsoft.AspNetCore.Server.Kestrel.Internal.Infrastructure;
 using Microsoft.AspNetCore.Server.Kestrel.Internal.Networking;
 using Microsoft.Extensions.Logging;
 
@@ -21,18 +22,9 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
         protected override UvStreamHandle CreateListenSocket()
         {
             var socket = new UvPipeHandle(Log);
-
-            try
-            {
-                socket.Init(Thread.Loop, Thread.QueueCloseHandle, false);
-                socket.Bind(ServerAddress.UnixPipePath);
-            }
-            catch
-            {
-                socket.Dispose();
-                throw;
-            }
-
+            socket.Init(Thread.Loop, Thread.QueueCloseHandle, false);
+            socket.Bind(ServerAddress.UnixPipePath);
+            socket.Listen(Constants.ListenBacklog, (stream, status, error, state) => ConnectionCallback(stream, status, error, state), this);
             return socket;
         }
 

@@ -11,7 +11,7 @@ using System.Threading.Tasks;
 using Microsoft.AspNetCore.Server.Kestrel.Internal.Networking;
 using Xunit;
 
-namespace Microsoft.AspNetCore.Testing
+namespace Microsoft.AspNetCore.Server.KestrelTests
 {
     /// <summary>
     /// Summary description for TestConnection
@@ -22,10 +22,13 @@ namespace Microsoft.AspNetCore.Testing
         private NetworkStream _stream;
         private StreamReader _reader;
 
-        public TestConnection(int port)
+        public TestConnection(TestServer server)
         {
-            Create(port);
+            Server = server;
+            Create(server.Port);
         }
+
+        public TestServer Server { get; }
 
         public void Create(int port)
         {
@@ -34,7 +37,6 @@ namespace Microsoft.AspNetCore.Testing
             _stream = new NetworkStream(_socket, false);
             _reader = new StreamReader(_stream, Encoding.ASCII);
         }
-
         public void Dispose()
         {
             _stream.Dispose();
@@ -43,7 +45,7 @@ namespace Microsoft.AspNetCore.Testing
 
         public async Task SendAll(params string[] lines)
         {
-            var text = string.Join("\r\n", lines);
+            var text = String.Join("\r\n", lines);
             var writer = new StreamWriter(_stream, Encoding.GetEncoding("iso-8859-1"));
             await writer.WriteAsync(text);
             writer.Flush();
@@ -68,7 +70,7 @@ namespace Microsoft.AspNetCore.Testing
 
         public async Task Send(params string[] lines)
         {
-            var text = string.Join("\r\n", lines);
+            var text = String.Join("\r\n", lines);
             var writer = new StreamWriter(_stream, Encoding.GetEncoding("iso-8859-1"));
             for (var index = 0; index < text.Length; index++)
             {
@@ -90,7 +92,7 @@ namespace Microsoft.AspNetCore.Testing
 
         public async Task Receive(params string[] lines)
         {
-            var expected = string.Join("\r\n", lines);
+            var expected = String.Join("\r\n", lines);
             var actual = new char[expected.Length];
             var offset = 0;
             while (offset < expected.Length)
@@ -98,7 +100,7 @@ namespace Microsoft.AspNetCore.Testing
                 var task = _reader.ReadAsync(actual, offset, actual.Length - offset);
                 if (!Debugger.IsAttached)
                 {
-                    Assert.True(await Task.WhenAny(task, Task.Delay(TimeSpan.FromMinutes(1))) == task, "TestConnection.Receive timed out.");
+                    Assert.True(task.Wait(4000), "timeout");
                 }
                 var count = await task;
                 if (count == 0)
@@ -115,7 +117,7 @@ namespace Microsoft.AspNetCore.Testing
         {
             await Receive(lines);
             var ch = new char[128];
-            var count = await _reader.ReadAsync(ch, 0, 128).TimeoutAfter(TimeSpan.FromMinutes(1));
+            var count = await _reader.ReadAsync(ch, 0, 128);
             var text = new string(ch, 0, count);
             Assert.Equal("", text);
         }
@@ -127,7 +129,7 @@ namespace Microsoft.AspNetCore.Testing
             try
             {
                 var ch = new char[128];
-                var count = await _reader.ReadAsync(ch, 0, 128).TimeoutAfter(TimeSpan.FromMinutes(1));
+                var count = await _reader.ReadAsync(ch, 0, 128);
                 var text = new string(ch, 0, count);
                 Assert.Equal("", text);
             }
@@ -139,34 +141,24 @@ namespace Microsoft.AspNetCore.Testing
             }
         }
 
-        public Task WaitForConnectionClose()
-        {
-            var tcs = new TaskCompletionSource<object>();
-            var eventArgs = new SocketAsyncEventArgs();
-            eventArgs.SetBuffer(new byte[1], 0, 1);
-            eventArgs.Completed += ReceiveAsyncCompleted;
-            eventArgs.UserToken = tcs;
-
-            if (!_socket.ReceiveAsync(eventArgs))
-            {
-                ReceiveAsyncCompleted(this, eventArgs);
-            }
-
-            return tcs.Task;
-        }
-
-        private void ReceiveAsyncCompleted(object sender, SocketAsyncEventArgs e)
-        {
-            if (e.BytesTransferred == 0)
-            {
-                var tcs = (TaskCompletionSource<object>)e.UserToken;
-                tcs.SetResult(null);
-            }
-        }
-
         public static Socket CreateConnectedLoopbackSocket(int port)
         {
             var socket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+            if (PlatformApis.IsWindows)
+            {
+                const int SIO_LOOPBACK_FAST_PATH = -1744830448;
+                var optionInValue = BitConverter.GetBytes(1);
+                try
+                {
+                    socket.IOControl(SIO_LOOPBACK_FAST_PATH, optionInValue, null);
+                }
+                catch
+                {
+                    // If the operating system version on this machine did
+                    // not support SIO_LOOPBACK_FAST_PATH (i.e. version
+                    // prior to Windows 8 / Windows Server 2012), handle the exception
+                }
+            }
             socket.Connect(new IPEndPoint(IPAddress.Loopback, port));
             return socket;
         }

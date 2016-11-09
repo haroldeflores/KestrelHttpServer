@@ -18,13 +18,22 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Infrastructure
         /// </summary>
         public const string UnixPipeHostPrefix = "unix:/";
 
+        /// <summary>
+        /// DateTime format string for RFC1123. See  https://msdn.microsoft.com/en-us/library/az4se3k1(v=vs.110).aspx#RFC1123
+        /// for info on the format.
+        /// </summary>
+        public const string RFC1123DateFormat = "r";
+
         public const string ServerName = "Kestrel";
+
+        // "Kestrel\0"
+        public const ulong PipeMessage = 0x006C65727473654B;
 
         private static int? GetECONNRESET()
         {
             if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
             {
-                return -4077;
+               return -4077;
             }
             else if (RuntimeInformation.IsOSPlatform(OSPlatform.Linux))
             {
@@ -41,7 +50,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Infrastructure
         {
             if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
             {
-                return -4091;
+               return -4091;
             }
             else if (RuntimeInformation.IsOSPlatform(OSPlatform.Linux))
             {

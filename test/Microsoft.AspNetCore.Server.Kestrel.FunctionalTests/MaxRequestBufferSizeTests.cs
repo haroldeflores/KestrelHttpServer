@@ -25,8 +25,8 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
             get
             {
                 var maxRequestBufferSizeValues = new Tuple<long?, bool>[] {
-                    // Smallest buffer that can hold a POST request line to the root.
-                    Tuple.Create((long?)"POST / HTTP/1.1\r\n".Length, true),
+                    // Smallest allowed buffer.  Server should call pause/resume between each read.
+                    Tuple.Create((long?)1, true),
 
                     // Small buffer, but large enough to hold all request headers.
                     Tuple.Create((long?)16 * 1024, true),
@@ -53,12 +53,15 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
                     // Disables all code related to computing and limiting the size of the input buffer.
                     Tuple.Create((long?)null, false)
                 };
+                var sendContentLengthHeaderValues = new[] { true, false };
                 var sslValues = new[] { true, false };
 
                 return from maxRequestBufferSize in maxRequestBufferSizeValues
+                       from sendContentLengthHeader in sendContentLengthHeaderValues
                        from ssl in sslValues
                        select new object[] {
                            maxRequestBufferSize.Item1,
+                           sendContentLengthHeader,
                            ssl,
                            maxRequestBufferSize.Item2
                        };
@@ -67,7 +70,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
 
         [Theory]
         [MemberData("LargeUploadData")]
-        public async Task LargeUpload(long? maxRequestBufferSize, bool ssl, bool expectPause)
+        public async Task LargeUpload(long? maxRequestBufferSize, bool sendContentLengthHeader, bool ssl, bool expectPause)
         {
             // Parameters
             var data = new byte[_dataLength];
@@ -88,7 +91,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
                 using (var socket = CreateSocket(port))
                 using (var stream = await CreateStreamAsync(socket, ssl, host.GetHost()))
                 {
-                    await WritePostRequestHeaders(stream, data.Length);
+                    await WritePostRequestHeaders(stream, sendContentLengthHeader ? (int?)data.Length : null);
 
                     var bytesWritten = 0;
 
@@ -168,14 +171,8 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
             var host = new WebHostBuilder()
                 .UseKestrel(options =>
                 {
-                    options.Limits.MaxRequestBufferSize = maxRequestBufferSize;
+                    options.MaxRequestBufferSize = maxRequestBufferSize;
                     options.UseHttps(@"TestResources/testCert.pfx", "testPassword");
-
-                    if (maxRequestBufferSize.HasValue &&
-                        maxRequestBufferSize.Value < options.Limits.MaxRequestLineSize)
-                    {
-                        options.Limits.MaxRequestLineSize = (int)maxRequestBufferSize;
-                    }
                 })
                 .UseUrls("http://127.0.0.1:0/", "https://127.0.0.1:0/")
                 .UseContentRoot(Directory.GetCurrentDirectory())
@@ -233,12 +230,15 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
             return socket;
         }
 
-        private static async Task WritePostRequestHeaders(Stream stream, int contentLength)
+        private static async Task WritePostRequestHeaders(Stream stream, int? contentLength)
         {
             using (var writer = new StreamWriter(stream, Encoding.ASCII, bufferSize: 1024, leaveOpen: true))
             {
                 await writer.WriteAsync("POST / HTTP/1.0\r\n");
-                await writer.WriteAsync($"Content-Length: {contentLength}\r\n");
+                if (contentLength.HasValue)
+                {
+                    await writer.WriteAsync($"Content-Length: {contentLength.Value}\r\n");
+                }
                 await writer.WriteAsync("\r\n");
             }
         }
