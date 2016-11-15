@@ -222,7 +222,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.GeneratedCode
                 "Age",
                 "ETag",
                 "Location",
-                "Proxy-Authenticate",
+                "Proxy-Autheticate",
                 "Retry-After",
                 "Server",
                 "Set-Cookie",
