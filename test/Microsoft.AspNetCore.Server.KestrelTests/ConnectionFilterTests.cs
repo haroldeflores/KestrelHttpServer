@@ -6,6 +6,7 @@ using System.IO;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Server.Kestrel.Filter;
+using Microsoft.AspNetCore.Testing;
 using Xunit;
 
 namespace Microsoft.AspNetCore.Server.KestrelTests
@@ -34,7 +35,7 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
             var filter = new RewritingConnectionFilter();
             var serviceContext = new TestServiceContext(filter);
 
-            var sendString = "POST / HTTP/1.0\r\n\r\nHello World?";
+            var sendString = "POST / HTTP/1.0\r\nContent-Length: 12\r\n\r\nHello World?";
 
             using (var server = new TestServer(App, serviceContext))
             {
@@ -44,6 +45,7 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
                     await connection.SendEnd(sendString);
                     await connection.ReceiveEnd(
                         "HTTP/1.1 200 OK",
+                        "Connection: close",
                         $"Date: {serviceContext.DateHeaderValue}",
                         "",
                         "Hello World!");
@@ -64,10 +66,12 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
                 {
                     await connection.SendEnd(
                         "POST / HTTP/1.0",
+                        "Content-Length: 12",
                         "",
                         "Hello World?");
                     await connection.ReceiveEnd(
                         "HTTP/1.1 200 OK",
+                        "Connection: close",
                         $"Date: {serviceContext.DateHeaderValue}",
                         "",
                         "Hello World!");
@@ -84,18 +88,20 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
             {
                 using (var connection = server.CreateConnection())
                 {
-                    try
+                    // Will throw because the exception in the connection filter will close the connection.
+                    await Assert.ThrowsAsync<IOException>(async () =>
                     {
-                        await connection.SendEnd(
-                            "POST / HTTP/1.0",
-                            "",
-                            "Hello World?");
-                    }
-                    catch (IOException)
-                    {
-                        // Will throw because the exception in the connection filter will close the connection.
-                        Assert.True(true);
-                    }
+                        await connection.Send(
+                           "POST / HTTP/1.0",
+                           "Content-Length: 1000",
+                           "\r\n");
+
+                        for (var i = 0; i < 1000; i++)
+                        {
+                            await connection.Send("a");
+                            await Task.Delay(5);
+                        }
+                    });
                 }
             }
         }

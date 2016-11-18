@@ -1,45 +1,43 @@
 {
-  "version": "1.0.0-*",
+  "version": "1.1.0-*",
   "dependencies": {
-    "dotnet-test-xunit": "1.0.0-rc3-000000-01",
-    "Microsoft.AspNetCore.Server.Kestrel": "1.0.2",
-    "Microsoft.AspNetCore.Server.Kestrel.Https": "1.0.2",
-    "Microsoft.AspNetCore.Testing": "1.0.1",
-    "xunit": "2.1.0"
+    "dotnet-test-xunit": "2.2.0-*",
+    "Microsoft.AspNetCore.Server.Kestrel": "1.2.0-*",
+    "Microsoft.AspNetCore.Server.Kestrel.Https": "1.2.0-*",
+    "Microsoft.AspNetCore.Testing": "1.2.0-*",
+    "Moq": "4.6.36-*",
+    "xunit": "2.2.0-*",
+    "Microsoft.CodeCoverage": {
+      "type": "build",
+      "version": "1.0.1"
+    }
   },
   "frameworks": {
-    "netcoreapp1.0": {
+    "netcoreapp1.1": {
       "dependencies": {
         "Microsoft.NETCore.App": {
-          "version": "1.0.3",
+          "version": "1.1.0-*",
           "type": "platform"
         },
-        "System.Diagnostics.TraceSource": "4.0.0",
-        "System.Globalization.Extensions": "4.0.1",
-        "System.IO": "4.1.0",
-        "System.Net.Http": "4.1.1",
-        "System.Net.Http.WinHttpHandler": "4.0.0",
-        "System.Net.Sockets": "4.1.0",
-        "System.Runtime.Handles": "4.0.1",
-        "moq.netcore": "4.4.0-beta8"
+        "System.Diagnostics.TraceSource": "4.3.0-*",
+        "System.Net.Http.WinHttpHandler": "4.3.0-*"
       },
-      "imports": [
-        "dnxcore50",
-        "portable-net451+win8"
-      ]
+      "imports": "dnxcore50"
     },
     "net451": {
-      "dependencies": {
-        "xunit.runner.console": "2.1.0",
-        "Moq": "4.2.1312.1622"
-      },
       "frameworkAssemblies": {
         "System.Net.Http": "4.0.0.0"
-      }
+      },
+      "imports": "dnx451"
     }
   },
   "buildOptions": {
     "allowUnsafe": true,
+    "compile": {
+      "include": [
+        "../shared/**/*.cs"
+      ]
+    },
     "keyFile": "../../tools/Key.snk",
     "copyToOutput": {
       "include": "TestResources/testCert.pfx"

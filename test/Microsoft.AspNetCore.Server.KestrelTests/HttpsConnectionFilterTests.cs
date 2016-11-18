@@ -4,7 +4,6 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
-using System.Net;
 using System.Net.Http;
 using System.Net.Security;
 using System.Net.Sockets;
@@ -17,71 +16,42 @@ using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.Server.Kestrel.Filter;
 using Microsoft.AspNetCore.Server.Kestrel.Https;
 using Microsoft.AspNetCore.Server.Kestrel.Internal.Infrastructure;
-using Microsoft.AspNetCore.Testing.xunit;
+using Microsoft.AspNetCore.Testing;
+using Microsoft.Extensions.Internal;
+using Microsoft.Extensions.Logging;
+using Moq;
 using Xunit;
 
 namespace Microsoft.AspNetCore.Server.KestrelTests
 {
-    public class HttpsConnectionFilterTests : IDisposable
+    public class HttpsConnectionFilterTests
     {
         private static string _serverAddress = "https://127.0.0.1:0/";
-        private static RemoteCertificateValidationCallback _alwaysValidCallback =
-                    (sender, cert, chain, sslPolicyErrors) => true;
         private static X509Certificate2 _x509Certificate2 = new X509Certificate2(@"TestResources/testCert.pfx", "testPassword");
-
-#if NET451
-        static HttpsConnectionFilterTests()
-        {
-            // SecurityProtocolType values below not available in Mono < 4.3
-            const int SecurityProtocolTypeTls11 = 768;
-            const int SecurityProtocolTypeTls12 = 3072;
-            ServicePointManager.SecurityProtocol |= (SecurityProtocolType)(SecurityProtocolTypeTls12 | SecurityProtocolTypeTls11);
-        }
-#endif
-
-        public HttpsConnectionFilterTests()
-        {
-#if NET451
-            ServicePointManager.ServerCertificateValidationCallback += _alwaysValidCallback;
-#endif
-        }
-
-        public void Dispose()
-        {
-#if NET451
-            ServicePointManager.ServerCertificateValidationCallback -= _alwaysValidCallback;
-#endif
-        }
 
         // https://github.com/aspnet/KestrelHttpServer/issues/240
         // This test currently fails on mono because of an issue with SslStream.
-        [ConditionalFact]
-        [OSSkipCondition(OperatingSystems.Linux, SkipReason = "WinHttpHandler not available on non-Windows.")]
-        [OSSkipCondition(OperatingSystems.MacOSX, SkipReason = "WinHttpHandler not available on non-Windows.")]
+        [Fact]
         public async Task CanReadAndWriteWithHttpsConnectionFilter()
         {
             var serviceContext = new TestServiceContext(new HttpsConnectionFilter(
-                    new HttpsConnectionFilterOptions
-                    { ServerCertificate = _x509Certificate2 },
+                    new HttpsConnectionFilterOptions { ServerCertificate = _x509Certificate2 },
                     new NoOpConnectionFilter())
             );
 
             using (var server = new TestServer(App, serviceContext, _serverAddress))
             {
-                using (var client = new HttpClient(GetHandler()))
-                {
-                    var result = await client.PostAsync($"https://localhost:{server.Port}/", new FormUrlEncodedContent(new[] {
-                            new KeyValuePair<string, string>("content", "Hello World?")
-                        }));
+                var result = await HttpClientSlim.PostAsync($"https://localhost:{server.Port}/",
+                    new FormUrlEncodedContent(new[] {
+                        new KeyValuePair<string, string>("content", "Hello World?")
+                    }),
+                    validateCertificate: false);
 
-                    Assert.Equal("content=Hello+World%3F", await result.Content.ReadAsStringAsync());
-                }
+                Assert.Equal("content=Hello+World%3F", result);
             }
         }
 
-        [ConditionalFact]
-        [OSSkipCondition(OperatingSystems.Linux, SkipReason = "WinHttpHandler not available on non-Windows.")]
-        [OSSkipCondition(OperatingSystems.MacOSX, SkipReason = "WinHttpHandler not available on non-Windows.")]
+        [Fact]
         public async Task RequireCertificateFailsWhenNoCertificate()
         {
             var serviceContext = new TestServiceContext(new HttpsConnectionFilter(
@@ -95,17 +65,12 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
 
             using (var server = new TestServer(App, serviceContext, _serverAddress))
             {
-                using (var client = new HttpClient(GetHandler()))
-                {
-                    await Assert.ThrowsAnyAsync<Exception>(
-                        () => client.GetAsync($"https://localhost:{server.Port}/"));
-                }
+                await Assert.ThrowsAnyAsync<Exception>(
+                    () => HttpClientSlim.GetStringAsync($"https://localhost:{server.Port}/"));
             }
         }
 
-        [ConditionalFact]
-        [OSSkipCondition(OperatingSystems.Linux, SkipReason = "WinHttpHandler not available on non-Windows.")]
-        [OSSkipCondition(OperatingSystems.MacOSX, SkipReason = "WinHttpHandler not available on non-Windows.")]
+        [Fact]
         public async Task AllowCertificateContinuesWhenNoCertificate()
         {
             var serviceContext = new TestServiceContext(new HttpsConnectionFilter(
@@ -124,12 +89,8 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
                 },
                 serviceContext, _serverAddress))
             {
-                using (var client = new HttpClient(GetHandler()))
-                {
-                    var result = await client.GetAsync($"https://localhost:{server.Port}/");
-
-                    Assert.Equal("hello world", await result.Content.ReadAsStringAsync());
-                }
+                var result = await HttpClientSlim.GetStringAsync($"https://localhost:{server.Port}/", validateCertificate: false);
+                Assert.Equal("hello world", result);
             }
         }
 
@@ -153,7 +114,7 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
                 new NoOpConnectionFilter())
             );
 
-            using (var server = new TestServer(context => TaskUtilities.CompletedTask, serviceContext, _serverAddress))
+            using (var server = new TestServer(context => TaskCache.CompletedTask, serviceContext, _serverAddress))
             {
                 using (var client = new TcpClient())
                 {
@@ -203,9 +164,7 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
             }
         }
 
-        [ConditionalFact]
-        [OSSkipCondition(OperatingSystems.Linux, SkipReason = "WinHttpHandler not available on non-Windows.")]
-        [OSSkipCondition(OperatingSystems.MacOSX, SkipReason = "WinHttpHandler not available on non-Windows.")]
+        [Fact]
         public async Task HttpsSchemePassedToRequestFeature()
         {
             var serviceContext = new TestServiceContext(
@@ -219,12 +178,8 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
 
             using (var server = new TestServer(context => context.Response.WriteAsync(context.Request.Scheme), serviceContext, _serverAddress))
             {
-                using (var client = new HttpClient(GetHandler()))
-                {
-                    var result = await client.GetAsync($"https://localhost:{server.Port}/");
-
-                    Assert.Equal("https", await result.Content.ReadAsStringAsync());
-                }
+                var result = await HttpClientSlim.GetStringAsync($"https://localhost:{server.Port}/", validateCertificate: false);
+                Assert.Equal("https", result);
             }
         }
 
@@ -277,7 +232,7 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
                 new NoOpConnectionFilter())
             );
 
-            using (var server = new TestServer(context => TaskUtilities.CompletedTask, serviceContext, _serverAddress))
+            using (var server = new TestServer(context => TaskCache.CompletedTask, serviceContext, _serverAddress))
             {
                 using (var client = new TcpClient())
                 {
@@ -304,7 +259,7 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
                 new NoOpConnectionFilter())
             );
 
-            using (var server = new TestServer(context => TaskUtilities.CompletedTask, serviceContext, _serverAddress))
+            using (var server = new TestServer(context => TaskCache.CompletedTask, serviceContext, _serverAddress))
             {
                 using (var client = new TcpClient())
                 {
@@ -329,7 +284,7 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
                 new NoOpConnectionFilter())
             );
 
-            using (var server = new TestServer(context => TaskUtilities.CompletedTask, serviceContext, _serverAddress))
+            using (var server = new TestServer(context => TaskCache.CompletedTask, serviceContext, _serverAddress))
             {
                 using (var client = new TcpClient())
                 {
@@ -422,17 +377,6 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
                 catch (IOException) { }
                 Assert.Null(line);
             }
-        }
-
-        private HttpMessageHandler GetHandler()
-        {
-#if NET451
-            return new HttpClientHandler();
-#else
-            var handler = new WinHttpHandler();
-            handler.ServerCertificateValidationCallback += (sender, cert, chain, sslPolicyErrors) => true;
-            return handler;
-#endif
         }
     }
 }
