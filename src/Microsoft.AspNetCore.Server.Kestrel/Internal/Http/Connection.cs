@@ -56,8 +56,8 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
                 _bufferSizeControl = new BufferSizeControl(ServerOptions.Limits.MaxRequestBufferSize.Value, this, Thread);
             }
 
-            Input = new SocketInput(Thread.Memory, ThreadPool, _bufferSizeControl);
-            Output = new SocketOutput(Thread, _socket, this, ConnectionId, Log, ThreadPool);
+            SocketInput = new SocketInput(Thread.Memory, ThreadPool, _bufferSizeControl);
+            SocketOutput = new SocketOutput(Thread, _socket, this, ConnectionId, Log, ThreadPool);
 
             var tcpHandle = _socket as UvTcpHandle;
             if (tcpHandle != null)
@@ -95,7 +95,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
             }
             else
             {
-                _libuvStream = new LibuvStream(Input, Output);
+                _libuvStream = new LibuvStream(SocketInput, SocketOutput);
 
                 _filterContext = new ConnectionFilterContext
                 {
@@ -136,7 +136,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
         public Task StopAsync()
         {
             _frame.StopAsync();
-            _frame.Input.CompleteAwaiting();
+            _frame.SocketInput.CompleteAwaiting();
 
             return _socketClosedTcs.Task;
         }
@@ -169,7 +169,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
                 }
             }, this);
 
-            Input.Dispose();
+            SocketInput.Dispose();
             _socketClosedTcs.TrySetResult(null);
         }
 
@@ -197,8 +197,8 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
             {
                 _filteredStreamAdapter = new FilteredStreamAdapter(ConnectionId, _filterContext.Connection, Thread.Memory, Log, ThreadPool, _bufferSizeControl);
 
-                _frame.Input = _filteredStreamAdapter.SocketInput;
-                _frame.Output = _filteredStreamAdapter.SocketOutput;
+                _frame.SocketInput = _filteredStreamAdapter.SocketInput;
+                _frame.SocketOutput = _filteredStreamAdapter.SocketOutput;
 
                 _readInputTask = _filteredStreamAdapter.ReadInputAsync();
             }
@@ -214,7 +214,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
 
         private Libuv.uv_buf_t OnAlloc(UvStreamHandle handle, int suggestedSize)
         {
-            var result = Input.IncomingStart();
+            var result = SocketInput.IncomingStart();
 
             return handle.Libuv.buf_init(
                 result.DataArrayPtr + result.End,
@@ -234,7 +234,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
                 // there is no data to be read right now.
                 // See the note at http://docs.libuv.org/en/v1.x/stream.html#c.uv_read_cb.
                 // We need to clean up whatever was allocated by OnAlloc.
-                Input.IncomingDeferred();
+                SocketInput.IncomingDeferred();
                 return;
             }
 
@@ -276,7 +276,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
                 error = new IOException(uvError.Message, uvError);
             }
 
-            Input.IncomingComplete(readCount, error);
+            SocketInput.IncomingComplete(readCount, error);
 
             if (errorDone)
             {
@@ -302,7 +302,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
                 // ReadStart() can throw a UvException in some cases (e.g. socket is no longer connected).
                 // This should be treated the same as OnRead() seeing a "normalDone" condition.
                 Log.ConnectionReadFin(ConnectionId);
-                Input.IncomingComplete(0, null);
+                SocketInput.IncomingComplete(0, null);
             }
         }
 
@@ -316,7 +316,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
                 case ProduceEndType.SocketShutdown:
                 case ProduceEndType.SocketDisconnect:
                     Log.ConnectionDisconnect(ConnectionId);
-                    ((SocketOutput)Output).End(endType);
+                    ((SocketOutput)SocketOutput).End(endType);
                     break;
             }
         }

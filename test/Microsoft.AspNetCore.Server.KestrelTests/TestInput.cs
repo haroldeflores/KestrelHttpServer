@@ -41,7 +41,7 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
             FrameContext.ConnectionContext.ListenerContext.ServiceContext.Log = trace;
 
             _memoryPool = new MemoryPool();
-            FrameContext.Input = new SocketInput(_memoryPool, ltp);
+            FrameContext.SocketInput = new SocketInput(_memoryPool, ltp);
         }
 
         public Frame FrameContext { get; set; }
@@ -49,10 +49,10 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
         public void Add(string text, bool fin = false)
         {
             var data = System.Text.Encoding.ASCII.GetBytes(text);
-            FrameContext.Input.IncomingData(data, 0, data.Length);
+            FrameContext.SocketInput.IncomingData(data, 0, data.Length);
             if (fin)
             {
-                FrameContext.Input.IncomingFin();
+                FrameContext.SocketInput.IncomingFin();
             }
         }
 
@@ -116,7 +116,7 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
 
         public void Dispose()
         {
-            FrameContext.Input.Dispose();
+            FrameContext.SocketInput.Dispose();
             _memoryPool.Dispose();
         }
     }

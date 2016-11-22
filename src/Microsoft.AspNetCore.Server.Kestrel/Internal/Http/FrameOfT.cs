@@ -41,20 +41,20 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
 
                     while (!_requestProcessingStopping)
                     {
-                        requestLineStatus = TakeStartLine(Input);
+                        requestLineStatus = TakeStartLine(SocketInput);
 
                         if (requestLineStatus == RequestLineStatus.Done)
                         {
                             break;
                         }
 
-                        if (Input.CheckFinOrThrow())
+                        if (SocketInput.CheckFinOrThrow())
                         {
                             // We need to attempt to consume start lines and headers even after
                             // SocketInput.RemoteIntakeFin is set to true to ensure we don't close a
                             // connection without giving the application a chance to respond to a request
                             // sent immediately before the a FIN from the client.
-                            requestLineStatus = TakeStartLine(Input);
+                            requestLineStatus = TakeStartLine(SocketInput);
 
                             if (requestLineStatus == RequestLineStatus.Empty)
                             {
@@ -69,20 +69,20 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
                             break;
                         }
 
-                        await Input;
+                        await SocketInput;
                     }
 
                     InitializeHeaders();
 
-                    while (!_requestProcessingStopping && !TakeMessageHeaders(Input, FrameRequestHeaders))
+                    while (!_requestProcessingStopping && !TakeMessageHeaders(SocketInput, FrameRequestHeaders))
                     {
-                        if (Input.CheckFinOrThrow())
+                        if (SocketInput.CheckFinOrThrow())
                         {
                             // We need to attempt to consume start lines and headers even after
                             // SocketInput.RemoteIntakeFin is set to true to ensure we don't close a
                             // connection without giving the application a chance to respond to a request
                             // sent immediately before the a FIN from the client.
-                            if (!TakeMessageHeaders(Input, FrameRequestHeaders))
+                            if (!TakeMessageHeaders(SocketInput, FrameRequestHeaders))
                             {
                                 RejectRequest(RequestRejectionReason.MalformedRequestInvalidHeaders);
                             }
@@ -90,7 +90,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
                             break;
                         }
 
-                        await Input;
+                        await SocketInput;
                     }
 
                     if (!_requestProcessingStopping)
