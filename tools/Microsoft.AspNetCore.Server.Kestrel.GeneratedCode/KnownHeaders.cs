@@ -222,7 +222,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.GeneratedCode
                 "Age",
                 "ETag",
                 "Location",
-                "Proxy-Authenticate",
+                "Proxy-Autheticate",
                 "Retry-After",
                 "Server",
                 "Set-Cookie",
@@ -262,9 +262,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.GeneratedCode
                     offset += header.BytesCount;
                 }
             }
-            return $@"// Copyright (c) .NET Foundation. All rights reserved.
-// Licensed under the Apache License, Version 2.0. See License.txt in the project root for license information.
-
+            return $@"
 using System;
 using System.Collections.Generic;
 using Microsoft.AspNetCore.Server.Kestrel.Internal.Infrastructure;
