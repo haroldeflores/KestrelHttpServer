@@ -222,7 +222,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.GeneratedCode
                 "Age",
                 "ETag",
                 "Location",
-                "Proxy-Autheticate",
+                "Proxy-Authenticate",
                 "Retry-After",
                 "Server",
                 "Set-Cookie",
@@ -262,7 +262,9 @@ namespace Microsoft.AspNetCore.Server.Kestrel.GeneratedCode
                     offset += header.BytesCount;
                 }
             }
-            return $@"
+            return $@"// Copyright (c) .NET Foundation. All rights reserved.
+// Licensed under the Apache License, Version 2.0. See License.txt in the project root for license information.
+
 using System;
 using System.Collections.Generic;
 using Microsoft.AspNetCore.Server.Kestrel.Internal.Infrastructure;
@@ -492,14 +494,18 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
                         output.CopyFrom(_headers._raw{header.Identifier}, 0, _headers._raw{header.Identifier}.Length);
                     }}
                     else ")}
-                        foreach (var value in _headers._{header.Identifier})
+                    {{
+                        var valueCount = _headers._{header.Identifier}.Count; 
+                        for (var i = 0; i < valueCount; i++) 
                         {{
+                            var value = _headers._{header.Identifier}[i]; 
                             if (value != null)
                             {{
                                 output.CopyFrom(_headerBytes, {header.BytesOffset}, {header.BytesCount});
                                 output.CopyFromAscii(value);
                             }}
                         }}
+                    }}
 
                     tempBits &= ~{1L << header.Index}L;
                     if(tempBits == 0)

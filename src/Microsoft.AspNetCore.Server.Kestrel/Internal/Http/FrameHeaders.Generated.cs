@@ -1,3 +1,5 @@
+// Copyright (c) .NET Foundation. All rights reserved.
+// Licensed under the Apache License, Version 2.0. See License.txt in the project root for license information.
 
 using System;
 using System.Collections.Generic;
@@ -5950,7 +5952,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
     {
         private static byte[] _headerBytes = new byte[]
         {
-            13,10,67,97,99,104,101,45,67,111,110,116,114,111,108,58,32,13,10,67,111,110,110,101,99,116,105,111,110,58,32,13,10,68,97,116,101,58,32,13,10,75,101,101,112,45,65,108,105,118,101,58,32,13,10,80,114,97,103,109,97,58,32,13,10,84,114,97,105,108,101,114,58,32,13,10,84,114,97,110,115,102,101,114,45,69,110,99,111,100,105,110,103,58,32,13,10,85,112,103,114,97,100,101,58,32,13,10,86,105,97,58,32,13,10,87,97,114,110,105,110,103,58,32,13,10,65,108,108,111,119,58,32,13,10,67,111,110,116,101,110,116,45,76,101,110,103,116,104,58,32,13,10,67,111,110,116,101,110,116,45,84,121,112,101,58,32,13,10,67,111,110,116,101,110,116,45,69,110,99,111,100,105,110,103,58,32,13,10,67,111,110,116,101,110,116,45,76,97,110,103,117,97,103,101,58,32,13,10,67,111,110,116,101,110,116,45,76,111,99,97,116,105,111,110,58,32,13,10,67,111,110,116,101,110,116,45,77,68,53,58,32,13,10,67,111,110,116,101,110,116,45,82,97,110,103,101,58,32,13,10,69,120,112,105,114,101,115,58,32,13,10,76,97,115,116,45,77,111,100,105,102,105,101,100,58,32,13,10,65,99,99,101,112,116,45,82,97,110,103,101,115,58,32,13,10,65,103,101,58,32,13,10,69,84,97,103,58,32,13,10,76,111,99,97,116,105,111,110,58,32,13,10,80,114,111,120,121,45,65,117,116,104,101,116,105,99,97,116,101,58,32,13,10,82,101,116,114,121,45,65,102,116,101,114,58,32,13,10,83,101,114,118,101,114,58,32,13,10,83,101,116,45,67,111,111,107,105,101,58,32,13,10,86,97,114,121,58,32,13,10,87,87,87,45,65,117,116,104,101,110,116,105,99,97,116,101,58,32,13,10,65,99,99,101,115,115,45,67,111,110,116,114,111,108,45,65,108,108,111,119,45,67,114,101,100,101,110,116,105,97,108,115,58,32,13,10,65,99,99,101,115,115,45,67,111,110,116,114,111,108,45,65,108,108,111,119,45,72,101,97,100,101,114,115,58,32,13,10,65,99,99,101,115,115,45,67,111,110,116,114,111,108,45,65,108,108,111,119,45,77,101,116,104,111,100,115,58,32,13,10,65,99,99,101,115,115,45,67,111,110,116,114,111,108,45,65,108,108,111,119,45,79,114,105,103,105,110,58,32,13,10,65,99,99,101,115,115,45,67,111,110,116,114,111,108,45,69,120,112,111,115,101,45,72,101,97,100,101,114,115,58,32,13,10,65,99,99,101,115,115,45,67,111,110,116,114,111,108,45,77,97,120,45,65,103,101,58,32,
+            13,10,67,97,99,104,101,45,67,111,110,116,114,111,108,58,32,13,10,67,111,110,110,101,99,116,105,111,110,58,32,13,10,68,97,116,101,58,32,13,10,75,101,101,112,45,65,108,105,118,101,58,32,13,10,80,114,97,103,109,97,58,32,13,10,84,114,97,105,108,101,114,58,32,13,10,84,114,97,110,115,102,101,114,45,69,110,99,111,100,105,110,103,58,32,13,10,85,112,103,114,97,100,101,58,32,13,10,86,105,97,58,32,13,10,87,97,114,110,105,110,103,58,32,13,10,65,108,108,111,119,58,32,13,10,67,111,110,116,101,110,116,45,76,101,110,103,116,104,58,32,13,10,67,111,110,116,101,110,116,45,84,121,112,101,58,32,13,10,67,111,110,116,101,110,116,45,69,110,99,111,100,105,110,103,58,32,13,10,67,111,110,116,101,110,116,45,76,97,110,103,117,97,103,101,58,32,13,10,67,111,110,116,101,110,116,45,76,111,99,97,116,105,111,110,58,32,13,10,67,111,110,116,101,110,116,45,77,68,53,58,32,13,10,67,111,110,116,101,110,116,45,82,97,110,103,101,58,32,13,10,69,120,112,105,114,101,115,58,32,13,10,76,97,115,116,45,77,111,100,105,102,105,101,100,58,32,13,10,65,99,99,101,112,116,45,82,97,110,103,101,115,58,32,13,10,65,103,101,58,32,13,10,69,84,97,103,58,32,13,10,76,111,99,97,116,105,111,110,58,32,13,10,80,114,111,120,121,45,65,117,116,104,101,110,116,105,99,97,116,101,58,32,13,10,82,101,116,114,121,45,65,102,116,101,114,58,32,13,10,83,101,114,118,101,114,58,32,13,10,83,101,116,45,67,111,111,107,105,101,58,32,13,10,86,97,114,121,58,32,13,10,87,87,87,45,65,117,116,104,101,110,116,105,99,97,116,101,58,32,13,10,65,99,99,101,115,115,45,67,111,110,116,114,111,108,45,65,108,108,111,119,45,67,114,101,100,101,110,116,105,97,108,115,58,32,13,10,65,99,99,101,115,115,45,67,111,110,116,114,111,108,45,65,108,108,111,119,45,72,101,97,100,101,114,115,58,32,13,10,65,99,99,101,115,115,45,67,111,110,116,114,111,108,45,65,108,108,111,119,45,77,101,116,104,111,100,115,58,32,13,10,65,99,99,101,115,115,45,67,111,110,116,114,111,108,45,65,108,108,111,119,45,79,114,105,103,105,110,58,32,13,10,65,99,99,101,115,115,45,67,111,110,116,114,111,108,45,69,120,112,111,115,101,45,72,101,97,100,101,114,115,58,32,13,10,65,99,99,101,115,115,45,67,111,110,116,114,111,108,45,77,97,120,45,65,103,101,58,32,
         };
 
         private long _bits = 0;
@@ -6345,20 +6347,20 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
                 _headers._Location = value; 
             }
         }
-        public StringValues HeaderProxyAutheticate
+        public StringValues HeaderProxyAuthenticate
         {
             get
             {
                 if (((_bits & 16777216L) != 0))
                 {
-                    return _headers._ProxyAutheticate;
+                    return _headers._ProxyAuthenticate;
                 }
                 return StringValues.Empty;
             }
             set
             {
                 _bits |= 16777216L;
-                _headers._ProxyAutheticate = value; 
+                _headers._ProxyAuthenticate = value; 
             }
         }
         public StringValues HeaderRetryAfter
@@ -6803,18 +6805,6 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
                                 ThrowKeyNotFoundException();
                             }
                         }
-                    
-                        if ("Proxy-Autheticate".Equals(key, StringComparison.OrdinalIgnoreCase))
-                        {
-                            if (((_bits & 16777216L) != 0))
-                            {
-                                return _headers._ProxyAutheticate;
-                            }
-                            else
-                            {
-                                ThrowKeyNotFoundException();
-                            }
-                        }
                     }
                     break;
 
@@ -6981,6 +6971,22 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
                             if (((_bits & 8388608L) != 0))
                             {
                                 return _headers._Location;
+                            }
+                            else
+                            {
+                                ThrowKeyNotFoundException();
+                            }
+                        }
+                    }
+                    break;
+
+                case 18:
+                    {
+                        if ("Proxy-Authenticate".Equals(key, StringComparison.OrdinalIgnoreCase))
+                        {
+                            if (((_bits & 16777216L) != 0))
+                            {
+                                return _headers._ProxyAuthenticate;
                             }
                             else
                             {
@@ -7351,20 +7357,6 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
                                 return false;
                             }
                         }
-                    
-                        if ("Proxy-Autheticate".Equals(key, StringComparison.OrdinalIgnoreCase))
-                        {
-                            if (((_bits & 16777216L) != 0))
-                            {
-                                value = _headers._ProxyAutheticate;
-                                return true;
-                            }
-                            else
-                            {
-                                value = StringValues.Empty;
-                                return false;
-                            }
-                        }
                     }
                     break;
 
@@ -7553,6 +7545,24 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
                             if (((_bits & 8388608L) != 0))
                             {
                                 value = _headers._Location;
+                                return true;
+                            }
+                            else
+                            {
+                                value = StringValues.Empty;
+                                return false;
+                            }
+                        }
+                    }
+                    break;
+
+                case 18:
+                    {
+                        if ("Proxy-Authenticate".Equals(key, StringComparison.OrdinalIgnoreCase))
+                        {
+                            if (((_bits & 16777216L) != 0))
+                            {
+                                value = _headers._ProxyAuthenticate;
                                 return true;
                             }
                             else
@@ -7820,13 +7830,6 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
                             _headers._rawTransferEncoding = null;
                             return;
                         }
-                    
-                        if ("Proxy-Autheticate".Equals(key, StringComparison.OrdinalIgnoreCase))
-                        {
-                            _bits |= 16777216L;
-                            _headers._ProxyAutheticate = value;
-                            return;
-                        }
                     }
                     break;
 
@@ -7939,6 +7942,17 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
                         {
                             _bits |= 8388608L;
                             _headers._Location = value;
+                            return;
+                        }
+                    }
+                    break;
+
+                case 18:
+                    {
+                        if ("Proxy-Authenticate".Equals(key, StringComparison.OrdinalIgnoreCase))
+                        {
+                            _bits |= 16777216L;
+                            _headers._ProxyAuthenticate = value;
                             return;
                         }
                     }
@@ -8226,17 +8240,6 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
                             _headers._rawTransferEncoding = null;
                             return;
                         }
-                    
-                        if ("Proxy-Autheticate".Equals(key, StringComparison.OrdinalIgnoreCase))
-                        {
-                            if (((_bits & 16777216L) != 0))
-                            {
-                                ThrowDuplicateKeyException();
-                            }
-                            _bits |= 16777216L;
-                            _headers._ProxyAutheticate = value;
-                            return;
-                        }
                     }
                     break;
             
@@ -8397,6 +8400,21 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
                             }
                             _bits |= 8388608L;
                             _headers._Location = value;
+                            return;
+                        }
+                    }
+                    break;
+            
+                case 18:
+                    {
+                        if ("Proxy-Authenticate".Equals(key, StringComparison.OrdinalIgnoreCase))
+                        {
+                            if (((_bits & 16777216L) != 0))
+                            {
+                                ThrowDuplicateKeyException();
+                            }
+                            _bits |= 16777216L;
+                            _headers._ProxyAuthenticate = value;
                             return;
                         }
                     }
@@ -8758,20 +8776,6 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
                                 return false;
                             }
                         }
-                    
-                        if ("Proxy-Autheticate".Equals(key, StringComparison.OrdinalIgnoreCase))
-                        {
-                            if (((_bits & 16777216L) != 0))
-                            {
-                                _bits &= ~16777216L;
-                                _headers._ProxyAutheticate = StringValues.Empty;
-                                return true;
-                            }
-                            else
-                            {
-                                return false;
-                            }
-                        }
                     }
                     break;
             
@@ -8963,6 +8967,24 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
                             {
                                 _bits &= ~8388608L;
                                 _headers._Location = StringValues.Empty;
+                                return true;
+                            }
+                            else
+                            {
+                                return false;
+                            }
+                        }
+                    }
+                    break;
+            
+                case 18:
+                    {
+                        if ("Proxy-Authenticate".Equals(key, StringComparison.OrdinalIgnoreCase))
+                        {
+                            if (((_bits & 16777216L) != 0))
+                            {
+                                _bits &= ~16777216L;
+                                _headers._ProxyAuthenticate = StringValues.Empty;
                                 return true;
                             }
                             else
@@ -9342,7 +9364,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
             
             if (((_bits & 16777216L) != 0))
             {
-                _headers._ProxyAutheticate = default(StringValues);
+                _headers._ProxyAuthenticate = default(StringValues);
                 _bits &= ~16777216L;
                 if(_bits == 0)
                 {
@@ -9730,7 +9752,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
                         ThrowArgumentException();
                     }
 
-                    array[arrayIndex] = new KeyValuePair<string, StringValues>("Proxy-Autheticate", _headers._ProxyAutheticate);
+                    array[arrayIndex] = new KeyValuePair<string, StringValues>("Proxy-Authenticate", _headers._ProxyAuthenticate);
                     ++arrayIndex;
                 }
             
@@ -9869,14 +9891,18 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
                         output.CopyFrom(_headers._rawConnection, 0, _headers._rawConnection.Length);
                     }
                     else 
-                        foreach (var value in _headers._Connection)
+                    {
+                        var valueCount = _headers._Connection.Count; 
+                        for (var i = 0; i < valueCount; i++) 
                         {
+                            var value = _headers._Connection[i]; 
                             if (value != null)
                             {
                                 output.CopyFrom(_headerBytes, 17, 14);
                                 output.CopyFromAscii(value);
                             }
                         }
+                    }
 
                     tempBits &= ~2L;
                     if(tempBits == 0)
@@ -9892,14 +9918,18 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
                         output.CopyFrom(_headers._rawDate, 0, _headers._rawDate.Length);
                     }
                     else 
-                        foreach (var value in _headers._Date)
+                    {
+                        var valueCount = _headers._Date.Count; 
+                        for (var i = 0; i < valueCount; i++) 
                         {
+                            var value = _headers._Date[i]; 
                             if (value != null)
                             {
                                 output.CopyFrom(_headerBytes, 31, 8);
                                 output.CopyFromAscii(value);
                             }
                         }
+                    }
 
                     tempBits &= ~4L;
                     if(tempBits == 0)
@@ -9915,14 +9945,18 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
                         output.CopyFrom(_headers._rawContentLength, 0, _headers._rawContentLength.Length);
                     }
                     else 
-                        foreach (var value in _headers._ContentLength)
+                    {
+                        var valueCount = _headers._ContentLength.Count; 
+                        for (var i = 0; i < valueCount; i++) 
                         {
+                            var value = _headers._ContentLength[i]; 
                             if (value != null)
                             {
                                 output.CopyFrom(_headerBytes, 133, 18);
                                 output.CopyFromAscii(value);
                             }
                         }
+                    }
 
                     tempBits &= ~2048L;
                     if(tempBits == 0)
@@ -9933,14 +9967,18 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
             
                 if (((_bits & 4096L) != 0))
                 { 
-                        foreach (var value in _headers._ContentType)
+                    {
+                        var valueCount = _headers._ContentType.Count; 
+                        for (var i = 0; i < valueCount; i++) 
                         {
+                            var value = _headers._ContentType[i]; 
                             if (value != null)
                             {
                                 output.CopyFrom(_headerBytes, 151, 16);
                                 output.CopyFromAscii(value);
                             }
                         }
+                    }
 
                     tempBits &= ~4096L;
                     if(tempBits == 0)
@@ -9956,14 +9994,18 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
                         output.CopyFrom(_headers._rawServer, 0, _headers._rawServer.Length);
                     }
                     else 
-                        foreach (var value in _headers._Server)
+                    {
+                        var valueCount = _headers._Server.Count; 
+                        for (var i = 0; i < valueCount; i++) 
                         {
+                            var value = _headers._Server[i]; 
                             if (value != null)
                             {
-                                output.CopyFrom(_headerBytes, 367, 10);
+                                output.CopyFrom(_headerBytes, 368, 10);
                                 output.CopyFromAscii(value);
                             }
                         }
+                    }
 
                     tempBits &= ~67108864L;
                     if(tempBits == 0)
@@ -9974,14 +10016,18 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
             
                 if (((_bits & 1L) != 0))
                 { 
-                        foreach (var value in _headers._CacheControl)
+                    {
+                        var valueCount = _headers._CacheControl.Count; 
+                        for (var i = 0; i < valueCount; i++) 
                         {
+                            var value = _headers._CacheControl[i]; 
                             if (value != null)
                             {
                                 output.CopyFrom(_headerBytes, 0, 17);
                                 output.CopyFromAscii(value);
                             }
                         }
+                    }
 
                     tempBits &= ~1L;
                     if(tempBits == 0)
@@ -9992,14 +10038,18 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
             
                 if (((_bits & 8L) != 0))
                 { 
-                        foreach (var value in _headers._KeepAlive)
+                    {
+                        var valueCount = _headers._KeepAlive.Count; 
+                        for (var i = 0; i < valueCount; i++) 
                         {
+                            var value = _headers._KeepAlive[i]; 
                             if (value != null)
                             {
                                 output.CopyFrom(_headerBytes, 39, 14);
                                 output.CopyFromAscii(value);
                             }
                         }
+                    }
 
                     tempBits &= ~8L;
                     if(tempBits == 0)
@@ -10010,14 +10060,18 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
             
                 if (((_bits & 16L) != 0))
                 { 
-                        foreach (var value in _headers._Pragma)
+                    {
+                        var valueCount = _headers._Pragma.Count; 
+                        for (var i = 0; i < valueCount; i++) 
                         {
+                            var value = _headers._Pragma[i]; 
                             if (value != null)
                             {
                                 output.CopyFrom(_headerBytes, 53, 10);
                                 output.CopyFromAscii(value);
                             }
                         }
+                    }
 
                     tempBits &= ~16L;
                     if(tempBits == 0)
@@ -10028,14 +10082,18 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
             
                 if (((_bits & 32L) != 0))
                 { 
-                        foreach (var value in _headers._Trailer)
+                    {
+                        var valueCount = _headers._Trailer.Count; 
+                        for (var i = 0; i < valueCount; i++) 
                         {
+                            var value = _headers._Trailer[i]; 
                             if (value != null)
                             {
                                 output.CopyFrom(_headerBytes, 63, 11);
                                 output.CopyFromAscii(value);
                             }
                         }
+                    }
 
                     tempBits &= ~32L;
                     if(tempBits == 0)
@@ -10051,14 +10109,18 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
                         output.CopyFrom(_headers._rawTransferEncoding, 0, _headers._rawTransferEncoding.Length);
                     }
                     else 
-                        foreach (var value in _headers._TransferEncoding)
+                    {
+                        var valueCount = _headers._TransferEncoding.Count; 
+                        for (var i = 0; i < valueCount; i++) 
                         {
+                            var value = _headers._TransferEncoding[i]; 
                             if (value != null)
                             {
                                 output.CopyFrom(_headerBytes, 74, 21);
                                 output.CopyFromAscii(value);
                             }
                         }
+                    }
 
                     tempBits &= ~64L;
                     if(tempBits == 0)
@@ -10069,14 +10131,18 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
             
                 if (((_bits & 128L) != 0))
                 { 
-                        foreach (var value in _headers._Upgrade)
+                    {
+                        var valueCount = _headers._Upgrade.Count; 
+                        for (var i = 0; i < valueCount; i++) 
                         {
+                            var value = _headers._Upgrade[i]; 
                             if (value != null)
                             {
                                 output.CopyFrom(_headerBytes, 95, 11);
                                 output.CopyFromAscii(value);
                             }
                         }
+                    }
 
                     tempBits &= ~128L;
                     if(tempBits == 0)
@@ -10087,14 +10153,18 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
             
                 if (((_bits & 256L) != 0))
                 { 
-                        foreach (var value in _headers._Via)
+                    {
+                        var valueCount = _headers._Via.Count; 
+                        for (var i = 0; i < valueCount; i++) 
                         {
+                            var value = _headers._Via[i]; 
                             if (value != null)
                             {
                                 output.CopyFrom(_headerBytes, 106, 7);
                                 output.CopyFromAscii(value);
                             }
                         }
+                    }
 
                     tempBits &= ~256L;
                     if(tempBits == 0)
@@ -10105,14 +10175,18 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
             
                 if (((_bits & 512L) != 0))
                 { 
-                        foreach (var value in _headers._Warning)
+                    {
+                        var valueCount = _headers._Warning.Count; 
+                        for (var i = 0; i < valueCount; i++) 
                         {
+                            var value = _headers._Warning[i]; 
                             if (value != null)
                             {
                                 output.CopyFrom(_headerBytes, 113, 11);
                                 output.CopyFromAscii(value);
                             }
                         }
+                    }
 
                     tempBits &= ~512L;
                     if(tempBits == 0)
@@ -10123,14 +10197,18 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
             
                 if (((_bits & 1024L) != 0))
                 { 
-                        foreach (var value in _headers._Allow)
+                    {
+                        var valueCount = _headers._Allow.Count; 
+                        for (var i = 0; i < valueCount; i++) 
                         {
+                            var value = _headers._Allow[i]; 
                             if (value != null)
                             {
                                 output.CopyFrom(_headerBytes, 124, 9);
                                 output.CopyFromAscii(value);
                             }
                         }
+                    }
 
                     tempBits &= ~1024L;
                     if(tempBits == 0)
@@ -10141,14 +10219,18 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
             
                 if (((_bits & 8192L) != 0))
                 { 
-                        foreach (var value in _headers._ContentEncoding)
+                    {
+                        var valueCount = _headers._ContentEncoding.Count; 
+                        for (var i = 0; i < valueCount; i++) 
                         {
+                            var value = _headers._ContentEncoding[i]; 
                             if (value != null)
                             {
                                 output.CopyFrom(_headerBytes, 167, 20);
                                 output.CopyFromAscii(value);
                             }
                         }
+                    }
 
                     tempBits &= ~8192L;
                     if(tempBits == 0)
@@ -10159,14 +10241,18 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
             
                 if (((_bits & 16384L) != 0))
                 { 
-                        foreach (var value in _headers._ContentLanguage)
+                    {
+                        var valueCount = _headers._ContentLanguage.Count; 
+                        for (var i = 0; i < valueCount; i++) 
                         {
+                            var value = _headers._ContentLanguage[i]; 
                             if (value != null)
                             {
                                 output.CopyFrom(_headerBytes, 187, 20);
                                 output.CopyFromAscii(value);
                             }
                         }
+                    }
 
                     tempBits &= ~16384L;
                     if(tempBits == 0)
@@ -10177,14 +10263,18 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
             
                 if (((_bits & 32768L) != 0))
                 { 
-                        foreach (var value in _headers._ContentLocation)
+                    {
+                        var valueCount = _headers._ContentLocation.Count; 
+                        for (var i = 0; i < valueCount; i++) 
                         {
+                            var value = _headers._ContentLocation[i]; 
                             if (value != null)
                             {
                                 output.CopyFrom(_headerBytes, 207, 20);
                                 output.CopyFromAscii(value);
                             }
                         }
+                    }
 
                     tempBits &= ~32768L;
                     if(tempBits == 0)
@@ -10195,14 +10285,18 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
             
                 if (((_bits & 65536L) != 0))
                 { 
-                        foreach (var value in _headers._ContentMD5)
+                    {
+                        var valueCount = _headers._ContentMD5.Count; 
+                        for (var i = 0; i < valueCount; i++) 
                         {
+                            var value = _headers._ContentMD5[i]; 
                             if (value != null)
                             {
                                 output.CopyFrom(_headerBytes, 227, 15);
                                 output.CopyFromAscii(value);
                             }
                         }
+                    }
 
                     tempBits &= ~65536L;
                     if(tempBits == 0)
@@ -10213,14 +10307,18 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
             
                 if (((_bits & 131072L) != 0))
                 { 
-                        foreach (var value in _headers._ContentRange)
+                    {
+                        var valueCount = _headers._ContentRange.Count; 
+                        for (var i = 0; i < valueCount; i++) 
                         {
+                            var value = _headers._ContentRange[i]; 
                             if (value != null)
                             {
                                 output.CopyFrom(_headerBytes, 242, 17);
                                 output.CopyFromAscii(value);
                             }
                         }
+                    }
 
                     tempBits &= ~131072L;
                     if(tempBits == 0)
@@ -10231,14 +10329,18 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
             
                 if (((_bits & 262144L) != 0))
                 { 
-                        foreach (var value in _headers._Expires)
+                    {
+                        var valueCount = _headers._Expires.Count; 
+                        for (var i = 0; i < valueCount; i++) 
                         {
+                            var value = _headers._Expires[i]; 
                             if (value != null)
                             {
                                 output.CopyFrom(_headerBytes, 259, 11);
                                 output.CopyFromAscii(value);
                             }
                         }
+                    }
 
                     tempBits &= ~262144L;
                     if(tempBits == 0)
@@ -10249,14 +10351,18 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
             
                 if (((_bits & 524288L) != 0))
                 { 
-                        foreach (var value in _headers._LastModified)
+                    {
+                        var valueCount = _headers._LastModified.Count; 
+                        for (var i = 0; i < valueCount; i++) 
                         {
+                            var value = _headers._LastModified[i]; 
                             if (value != null)
                             {
                                 output.CopyFrom(_headerBytes, 270, 17);
                                 output.CopyFromAscii(value);
                             }
                         }
+                    }
 
                     tempBits &= ~524288L;
                     if(tempBits == 0)
@@ -10267,14 +10373,18 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
             
                 if (((_bits & 1048576L) != 0))
                 { 
-                        foreach (var value in _headers._AcceptRanges)
+                    {
+                        var valueCount = _headers._AcceptRanges.Count; 
+                        for (var i = 0; i < valueCount; i++) 
                         {
+                            var value = _headers._AcceptRanges[i]; 
                             if (value != null)
                             {
                                 output.CopyFrom(_headerBytes, 287, 17);
                                 output.CopyFromAscii(value);
                             }
                         }
+                    }
 
                     tempBits &= ~1048576L;
                     if(tempBits == 0)
@@ -10285,14 +10395,18 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
             
                 if (((_bits & 2097152L) != 0))
                 { 
-                        foreach (var value in _headers._Age)
+                    {
+                        var valueCount = _headers._Age.Count; 
+                        for (var i = 0; i < valueCount; i++) 
                         {
+                            var value = _headers._Age[i]; 
                             if (value != null)
                             {
                                 output.CopyFrom(_headerBytes, 304, 7);
                                 output.CopyFromAscii(value);
                             }
                         }
+                    }
 
                     tempBits &= ~2097152L;
                     if(tempBits == 0)
@@ -10303,14 +10417,18 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
             
                 if (((_bits & 4194304L) != 0))
                 { 
-                        foreach (var value in _headers._ETag)
+                    {
+                        var valueCount = _headers._ETag.Count; 
+                        for (var i = 0; i < valueCount; i++) 
                         {
+                            var value = _headers._ETag[i]; 
                             if (value != null)
                             {
                                 output.CopyFrom(_headerBytes, 311, 8);
                                 output.CopyFromAscii(value);
                             }
                         }
+                    }
 
                     tempBits &= ~4194304L;
                     if(tempBits == 0)
@@ -10321,14 +10439,18 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
             
                 if (((_bits & 8388608L) != 0))
                 { 
-                        foreach (var value in _headers._Location)
+                    {
+                        var valueCount = _headers._Location.Count; 
+                        for (var i = 0; i < valueCount; i++) 
                         {
+                            var value = _headers._Location[i]; 
                             if (value != null)
                             {
                                 output.CopyFrom(_headerBytes, 319, 12);
                                 output.CopyFromAscii(value);
                             }
                         }
+                    }
 
                     tempBits &= ~8388608L;
                     if(tempBits == 0)
@@ -10339,14 +10461,18 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
             
                 if (((_bits & 16777216L) != 0))
                 { 
-                        foreach (var value in _headers._ProxyAutheticate)
+                    {
+                        var valueCount = _headers._ProxyAuthenticate.Count; 
+                        for (var i = 0; i < valueCount; i++) 
                         {
+                            var value = _headers._ProxyAuthenticate[i]; 
                             if (value != null)
                             {
-                                output.CopyFrom(_headerBytes, 331, 21);
+                                output.CopyFrom(_headerBytes, 331, 22);
                                 output.CopyFromAscii(value);
                             }
                         }
+                    }
 
                     tempBits &= ~16777216L;
                     if(tempBits == 0)
@@ -10357,14 +10483,18 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
             
                 if (((_bits & 33554432L) != 0))
                 { 
-                        foreach (var value in _headers._RetryAfter)
+                    {
+                        var valueCount = _headers._RetryAfter.Count; 
+                        for (var i = 0; i < valueCount; i++) 
                         {
+                            var value = _headers._RetryAfter[i]; 
                             if (value != null)
                             {
-                                output.CopyFrom(_headerBytes, 352, 15);
+                                output.CopyFrom(_headerBytes, 353, 15);
                                 output.CopyFromAscii(value);
                             }
                         }
+                    }
 
                     tempBits &= ~33554432L;
                     if(tempBits == 0)
@@ -10375,14 +10505,18 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
             
                 if (((_bits & 134217728L) != 0))
                 { 
-                        foreach (var value in _headers._SetCookie)
+                    {
+                        var valueCount = _headers._SetCookie.Count; 
+                        for (var i = 0; i < valueCount; i++) 
                         {
+                            var value = _headers._SetCookie[i]; 
                             if (value != null)
                             {
-                                output.CopyFrom(_headerBytes, 377, 14);
+                                output.CopyFrom(_headerBytes, 378, 14);
                                 output.CopyFromAscii(value);
                             }
                         }
+                    }
 
                     tempBits &= ~134217728L;
                     if(tempBits == 0)
@@ -10393,14 +10527,18 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
             
                 if (((_bits & 268435456L) != 0))
                 { 
-                        foreach (var value in _headers._Vary)
+                    {
+                        var valueCount = _headers._Vary.Count; 
+                        for (var i = 0; i < valueCount; i++) 
                         {
+                            var value = _headers._Vary[i]; 
                             if (value != null)
                             {
-                                output.CopyFrom(_headerBytes, 391, 8);
+                                output.CopyFrom(_headerBytes, 392, 8);
                                 output.CopyFromAscii(value);
                             }
                         }
+                    }
 
                     tempBits &= ~268435456L;
                     if(tempBits == 0)
@@ -10411,14 +10549,18 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
             
                 if (((_bits & 536870912L) != 0))
                 { 
-                        foreach (var value in _headers._WWWAuthenticate)
+                    {
+                        var valueCount = _headers._WWWAuthenticate.Count; 
+                        for (var i = 0; i < valueCount; i++) 
                         {
+                            var value = _headers._WWWAuthenticate[i]; 
                             if (value != null)
                             {
-                                output.CopyFrom(_headerBytes, 399, 20);
+                                output.CopyFrom(_headerBytes, 400, 20);
                                 output.CopyFromAscii(value);
                             }
                         }
+                    }
 
                     tempBits &= ~536870912L;
                     if(tempBits == 0)
@@ -10429,14 +10571,18 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
             
                 if (((_bits & 1073741824L) != 0))
                 { 
-                        foreach (var value in _headers._AccessControlAllowCredentials)
+                    {
+                        var valueCount = _headers._AccessControlAllowCredentials.Count; 
+                        for (var i = 0; i < valueCount; i++) 
                         {
+                            var value = _headers._AccessControlAllowCredentials[i]; 
                             if (value != null)
                             {
-                                output.CopyFrom(_headerBytes, 419, 36);
+                                output.CopyFrom(_headerBytes, 420, 36);
                                 output.CopyFromAscii(value);
                             }
                         }
+                    }
 
                     tempBits &= ~1073741824L;
                     if(tempBits == 0)
@@ -10447,14 +10593,18 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
             
                 if (((_bits & 2147483648L) != 0))
                 { 
-                        foreach (var value in _headers._AccessControlAllowHeaders)
+                    {
+                        var valueCount = _headers._AccessControlAllowHeaders.Count; 
+                        for (var i = 0; i < valueCount; i++) 
                         {
+                            var value = _headers._AccessControlAllowHeaders[i]; 
                             if (value != null)
                             {
-                                output.CopyFrom(_headerBytes, 455, 32);
+                                output.CopyFrom(_headerBytes, 456, 32);
                                 output.CopyFromAscii(value);
                             }
                         }
+                    }
 
                     tempBits &= ~2147483648L;
                     if(tempBits == 0)
@@ -10465,14 +10615,18 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
             
                 if (((_bits & 4294967296L) != 0))
                 { 
-                        foreach (var value in _headers._AccessControlAllowMethods)
+                    {
+                        var valueCount = _headers._AccessControlAllowMethods.Count; 
+                        for (var i = 0; i < valueCount; i++) 
                         {
+                            var value = _headers._AccessControlAllowMethods[i]; 
                             if (value != null)
                             {
-                                output.CopyFrom(_headerBytes, 487, 32);
+                                output.CopyFrom(_headerBytes, 488, 32);
                                 output.CopyFromAscii(value);
                             }
                         }
+                    }
 
                     tempBits &= ~4294967296L;
                     if(tempBits == 0)
@@ -10483,14 +10637,18 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
             
                 if (((_bits & 8589934592L) != 0))
                 { 
-                        foreach (var value in _headers._AccessControlAllowOrigin)
+                    {
+                        var valueCount = _headers._AccessControlAllowOrigin.Count; 
+                        for (var i = 0; i < valueCount; i++) 
                         {
+                            var value = _headers._AccessControlAllowOrigin[i]; 
                             if (value != null)
                             {
-                                output.CopyFrom(_headerBytes, 519, 31);
+                                output.CopyFrom(_headerBytes, 520, 31);
                                 output.CopyFromAscii(value);
                             }
                         }
+                    }
 
                     tempBits &= ~8589934592L;
                     if(tempBits == 0)
@@ -10501,14 +10659,18 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
             
                 if (((_bits & 17179869184L) != 0))
                 { 
-                        foreach (var value in _headers._AccessControlExposeHeaders)
+                    {
+                        var valueCount = _headers._AccessControlExposeHeaders.Count; 
+                        for (var i = 0; i < valueCount; i++) 
                         {
+                            var value = _headers._AccessControlExposeHeaders[i]; 
                             if (value != null)
                             {
-                                output.CopyFrom(_headerBytes, 550, 33);
+                                output.CopyFrom(_headerBytes, 551, 33);
                                 output.CopyFromAscii(value);
                             }
                         }
+                    }
 
                     tempBits &= ~17179869184L;
                     if(tempBits == 0)
@@ -10519,14 +10681,18 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
             
                 if (((_bits & 34359738368L) != 0))
                 { 
-                        foreach (var value in _headers._AccessControlMaxAge)
+                    {
+                        var valueCount = _headers._AccessControlMaxAge.Count; 
+                        for (var i = 0; i < valueCount; i++) 
                         {
+                            var value = _headers._AccessControlMaxAge[i]; 
                             if (value != null)
                             {
-                                output.CopyFrom(_headerBytes, 583, 26);
+                                output.CopyFrom(_headerBytes, 584, 26);
                                 output.CopyFromAscii(value);
                             }
                         }
+                    }
 
                     tempBits &= ~34359738368L;
                     if(tempBits == 0)
@@ -10565,7 +10731,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
             public StringValues _Age;
             public StringValues _ETag;
             public StringValues _Location;
-            public StringValues _ProxyAutheticate;
+            public StringValues _ProxyAuthenticate;
             public StringValues _RetryAfter;
             public StringValues _Server;
             public StringValues _SetCookie;
@@ -10899,7 +11065,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
                 state24:
                     if (((_bits & 16777216L) != 0))
                     {
-                        _current = new KeyValuePair<string, StringValues>("Proxy-Autheticate", _collection._headers._ProxyAutheticate);
+                        _current = new KeyValuePair<string, StringValues>("Proxy-Authenticate", _collection._headers._ProxyAuthenticate);
                         _state = 25;
                         return true;
                     }
