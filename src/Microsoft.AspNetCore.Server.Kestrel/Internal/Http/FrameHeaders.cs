@@ -212,11 +212,9 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
 
         public static void ValidateHeaderCharacters(StringValues headerValues)
         {
-            var count = headerValues.Count;
-            for (var i = 0; i < count; i++)
-
+            foreach (var value in headerValues)
             {
-                ValidateHeaderCharacters(headerValues[i]);
+                ValidateHeaderCharacters(value);
             }
         }
 
@@ -270,10 +268,8 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
         {
             var connectionOptions = ConnectionOptions.None;
 
-            var connectionCount = connection.Count;
-            for (var i = 0; i < connectionCount; i++)
+            foreach (var value in connection)
             {
-                var value = connection[i];
                 fixed (char* ptr = value)
                 {
                     var ch = ptr;
@@ -372,10 +368,8 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
         {
             var transferEncodingOptions = TransferCoding.None;
 
-            var transferEncodingCount = transferEncoding.Count;
-            for (var i = 0; i < transferEncodingCount; i++)
+            foreach (var value in transferEncoding)
             {
-                var value = transferEncoding[i];
                 fixed (char* ptr = value)
                 {
                     var ch = ptr;
