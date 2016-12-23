@@ -160,12 +160,7 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
 
             public override void Flush()
             {
-                _innerStream.Flush();
-            }
-
-            public override Task FlushAsync(CancellationToken cancellationToken)
-            {
-                return _innerStream.FlushAsync(cancellationToken);
+                // No-op
             }
 
             public override int Read(byte[] buffer, int offset, int count)

@@ -117,12 +117,13 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Filter.Internal
 
         public override void Flush()
         {
-            _output.Flush();
+            // No-op since writes are immediate.
         }
 
         public override Task FlushAsync(CancellationToken cancellationToken)
         {
-            return _output.FlushAsync(cancellationToken);
+            // No-op since writes are immediate.
+            return TaskCache.CompletedTask;
         }
 
         private ValueTask<int> ReadAsync(ArraySegment<byte> buffer)
