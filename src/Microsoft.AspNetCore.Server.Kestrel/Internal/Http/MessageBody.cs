@@ -3,18 +3,19 @@
 
 using System;
 using System.IO;
-using System.Numerics;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Server.Kestrel.Internal.Infrastructure;
 using Microsoft.Extensions.Internal;
-using Microsoft.Extensions.Primitives;
 
 namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
 {
     public abstract class MessageBody
     {
+        private static readonly MessageBody _zeroContentLengthClose = new ForZeroContentLength(keepAlive: false);
+        private static readonly MessageBody _zeroContentLengthKeepAlive = new ForZeroContentLength(keepAlive: true);
+
         private readonly Frame _context;
         private bool _send100Continue = true;
 
@@ -214,9 +215,9 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
 
         private void ConsumedBytes(int count)
         {
-            var scan = _context.SocketInput.ConsumingStart();
+            var scan = _context.Input.ConsumingStart();
             scan.Skip(count);
-            _context.SocketInput.ConsumingComplete(scan, scan);
+            _context.Input.ConsumingComplete(scan, scan);
 
             OnConsumedBytes(count);
         }
@@ -267,18 +268,15 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
                 return new ForChunkedEncoding(keepAlive, headers, context);
             }
 
-            var unparsedContentLength = headers.HeaderContentLength;
-            if (unparsedContentLength.Count > 0)
+            if (headers.ContentLength.HasValue)
             {
-                try
+                var contentLength = headers.ContentLength.Value;
+                if (contentLength == 0)
                 {
-                    var contentLength = FrameHeaders.ParseContentLength(unparsedContentLength);
-                    return new ForContentLength(keepAlive, contentLength, context);
+                    return keepAlive ? _zeroContentLengthKeepAlive : _zeroContentLengthClose;
                 }
-                catch (InvalidOperationException)
-                {
-                    context.RejectRequest(RequestRejectionReason.InvalidContentLength, unparsedContentLength);
-                }
+
+                return new ForContentLength(keepAlive, contentLength, context);
             }
 
             // Avoid slowing down most common case
@@ -293,7 +291,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
                 }
             }
 
-            return new ForContentLength(keepAlive, 0, context);
+            return keepAlive ? _zeroContentLengthKeepAlive : _zeroContentLengthClose;
         }
 
         private class ForRemainingData : MessageBody
@@ -306,7 +304,29 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
 
             protected override ValueTask<ArraySegment<byte>> PeekAsync(CancellationToken cancellationToken)
             {
-                return _context.SocketInput.PeekAsync();
+                return _context.Input.PeekAsync();
+            }
+        }
+
+        private class ForZeroContentLength : MessageBody
+        {
+            public ForZeroContentLength(bool keepAlive)
+                : base(null)
+            {
+                RequestKeepAlive = keepAlive;
+            }
+
+            protected override ValueTask<ArraySegment<byte>> PeekAsync(CancellationToken cancellationToken)
+            {
+                return new ValueTask<ArraySegment<byte>>();
+            }
+
+            protected override void OnConsumedBytes(int count)
+            {
+                if (count > 0)
+                {
+                    throw new InvalidDataException("Consuming non-existent data");
+                }
             }
         }
 
@@ -331,7 +351,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
                     return new ValueTask<ArraySegment<byte>>();
                 }
 
-                var task = _context.SocketInput.PeekAsync();
+                var task = _context.Input.PeekAsync();
 
                 if (task.IsCompleted)
                 {
@@ -390,9 +410,8 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
         /// </summary>
         private class ForChunkedEncoding : MessageBody
         {
-            // This causes an InvalidProgramException if made static
-            // https://github.com/dotnet/corefx/issues/8825
-            private Vector<byte> _vectorCRs = new Vector<byte>((byte)'\r');
+            // byte consts don't have a data type annotation so we pre-cast it
+            private const byte ByteCR = (byte)'\r';
 
             private readonly SocketInput _input;
             private readonly FrameRequestHeaders _requestHeaders;
@@ -404,7 +423,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
                 : base(context)
             {
                 RequestKeepAlive = keepAlive;
-                _input = _context.SocketInput;
+                _input = _context.Input;
                 _requestHeaders = headers;
             }
 
@@ -613,7 +632,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
                     // Just drain the data
                     do
                     {
-                        if (scan.Seek(ref _vectorCRs) == -1)
+                        if (scan.Seek(ByteCR) == -1)
                         {
                             // End marker not found yet
                             consumed = scan;
