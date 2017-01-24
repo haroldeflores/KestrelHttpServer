@@ -2,45 +2,46 @@
 // Licensed under the Apache License, Version 2.0. See License.txt in the project root for license information.
 
 using System;
-using System.Net;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
-using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Server.Kestrel;
-using Microsoft.AspNetCore.Server.KestrelTests.TestHelpers;
-using Microsoft.AspNetCore.Testing;
 using Xunit;
 
 namespace Microsoft.AspNetCore.Server.KestrelTests
 {
     public class ChunkedResponseTests
     {
-        public static TheoryData<ListenOptions> ConnectionAdapterData => new TheoryData<ListenOptions>
+        public static TheoryData<TestServiceContext> ConnectionFilterData
         {
-            new ListenOptions(new IPEndPoint(IPAddress.Loopback, 0)),
-            new ListenOptions(new IPEndPoint(IPAddress.Loopback, 0))
+            get
             {
-                ConnectionAdapters = { new PassThroughConnectionAdapter() }
+                return new TheoryData<TestServiceContext>
+                {
+                    {
+                        new TestServiceContext()
+                    },
+                    {
+                        new TestServiceContext(new PassThroughConnectionFilter())
+                    }
+                };
             }
-        };
+        }
 
         [Theory]
-        [MemberData(nameof(ConnectionAdapterData))]
-        public async Task ResponsesAreChunkedAutomatically(ListenOptions listenOptions)
+        [MemberData(nameof(ConnectionFilterData))]
+        public async Task ResponsesAreChunkedAutomatically(TestServiceContext testContext)
         {
-            var testContext = new TestServiceContext();
-
             using (var server = new TestServer(async httpContext =>
             {
                 var response = httpContext.Response;
                 await response.Body.WriteAsync(Encoding.ASCII.GetBytes("Hello "), 0, 6);
                 await response.Body.WriteAsync(Encoding.ASCII.GetBytes("World!"), 0, 6);
-            }, testContext, listenOptions))
+            }, testContext))
             {
                 using (var connection = server.CreateConnection())
                 {
-                    await connection.Send(
+                    await connection.SendEnd(
                         "GET / HTTP/1.1",
                         "",
                         "");
@@ -61,123 +62,20 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
         }
 
         [Theory]
-        [MemberData(nameof(ConnectionAdapterData))]
-        public async Task ResponsesAreNotChunkedAutomaticallyForHttp10Requests(ListenOptions listenOptions)
+        [MemberData(nameof(ConnectionFilterData))]
+        public async Task ZeroLengthWritesAreIgnored(TestServiceContext testContext)
         {
-            var testContext = new TestServiceContext();
-
-            using (var server = new TestServer(async httpContext =>
-            {
-                await httpContext.Response.WriteAsync("Hello ");
-                await httpContext.Response.WriteAsync("World!");
-            }, testContext, listenOptions))
-            {
-                using (var connection = server.CreateConnection())
-                {
-                    await connection.Send(
-                        "GET / HTTP/1.0",
-                        "Connection: keep-alive",
-                        "",
-                        "");
-                    await connection.ReceiveEnd(
-                        "HTTP/1.1 200 OK",
-                        "Connection: close",
-                        $"Date: {testContext.DateHeaderValue}",
-                        "",
-                        "Hello World!");
-                }
-            }
-        }
-
-        [Theory]
-        [MemberData(nameof(ConnectionAdapterData))]
-        public async Task ResponsesAreChunkedAutomaticallyForHttp11NonKeepAliveRequests(ListenOptions listenOptions)
-        {
-            var testContext = new TestServiceContext();
-
-            using (var server = new TestServer(async httpContext =>
-            {
-                await httpContext.Response.WriteAsync("Hello ");
-                await httpContext.Response.WriteAsync("World!");
-            }, testContext, listenOptions))
-            {
-                using (var connection = server.CreateConnection())
-                {
-                    await connection.Send(
-                        "GET / HTTP/1.1",
-                        "Connection: close",
-                        "",
-                        "");
-                    await connection.ReceiveEnd(
-                        "HTTP/1.1 200 OK",
-                        "Connection: close",
-                        $"Date: {testContext.DateHeaderValue}",
-                        "Transfer-Encoding: chunked",
-                        "",
-                        "6",
-                        "Hello ",
-                        "6",
-                        "World!",
-                        "0",
-                        "",
-                        "");
-                }
-            }
-        }
-
-        [Theory]
-        [MemberData(nameof(ConnectionAdapterData))]
-        public async Task SettingConnectionCloseHeaderInAppDoesNotDisableChunking(ListenOptions listenOptions)
-        {
-            var testContext = new TestServiceContext();
-
-            using (var server = new TestServer(async httpContext =>
-            {
-                httpContext.Response.Headers["Connection"] = "close";
-                await httpContext.Response.WriteAsync("Hello ");
-                await httpContext.Response.WriteAsync("World!");
-            }, testContext, listenOptions))
-            {
-                using (var connection = server.CreateConnection())
-                {
-                    await connection.Send(
-                        "GET / HTTP/1.1",
-                        "",
-                        "");
-                    await connection.ReceiveEnd(
-                        "HTTP/1.1 200 OK",
-                        "Connection: close",
-                        $"Date: {testContext.DateHeaderValue}",
-                        "Transfer-Encoding: chunked",
-                        "",
-                        "6",
-                        "Hello ",
-                        "6",
-                        "World!",
-                        "0",
-                        "",
-                        "");
-                }
-            }
-        }
-
-        [Theory]
-        [MemberData(nameof(ConnectionAdapterData))]
-        public async Task ZeroLengthWritesAreIgnored(ListenOptions listenOptions)
-        {
-            var testContext = new TestServiceContext();
-
             using (var server = new TestServer(async httpContext =>
             {
                 var response = httpContext.Response;
                 await response.Body.WriteAsync(Encoding.ASCII.GetBytes("Hello "), 0, 6);
                 await response.Body.WriteAsync(new byte[0], 0, 0);
                 await response.Body.WriteAsync(Encoding.ASCII.GetBytes("World!"), 0, 6);
-            }, testContext, listenOptions))
+            }, testContext))
             {
                 using (var connection = server.CreateConnection())
                 {
-                    await connection.Send(
+                    await connection.SendEnd(
                         "GET / HTTP/1.1",
                         "",
                         "");
@@ -198,64 +96,18 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
         }
 
         [Theory]
-        [MemberData(nameof(ConnectionAdapterData))]
-        public async Task ZeroLengthWritesFlushHeaders(ListenOptions listenOptions)
+        [MemberData(nameof(ConnectionFilterData))]
+        public async Task EmptyResponseBodyHandledCorrectlyWithZeroLengthWrite(TestServiceContext testContext)
         {
-            var testContext = new TestServiceContext();
-
-            var flushed = new SemaphoreSlim(0, 1);
-
-            using (var server = new TestServer(async httpContext =>
-            {
-                var response = httpContext.Response;
-                await response.WriteAsync("");
-
-                await flushed.WaitAsync();
-
-                await response.WriteAsync("Hello World!");
-            }, testContext, listenOptions))
-            {
-                using (var connection = server.CreateConnection())
-                {
-                    await connection.Send(
-                        "GET / HTTP/1.1",
-                        "",
-                        "");
-
-                    await connection.Receive(
-                        "HTTP/1.1 200 OK",
-                        $"Date: {testContext.DateHeaderValue}",
-                        "Transfer-Encoding: chunked",
-                        "",
-                        "");
-
-                    flushed.Release();
-
-                    await connection.ReceiveEnd(
-                        "c",
-                        "Hello World!",
-                        "0",
-                        "",
-                        "");
-                }
-            }
-        }
-
-        [Theory]
-        [MemberData(nameof(ConnectionAdapterData))]
-        public async Task EmptyResponseBodyHandledCorrectlyWithZeroLengthWrite(ListenOptions listenOptions)
-        {
-            var testContext = new TestServiceContext();
-
             using (var server = new TestServer(async httpContext =>
             {
                 var response = httpContext.Response;
                 await response.Body.WriteAsync(new byte[0], 0, 0);
-            }, testContext, listenOptions))
+            }, testContext))
             {
                 using (var connection = server.CreateConnection())
                 {
-                    await connection.Send(
+                    await connection.SendEnd(
                         "GET / HTTP/1.1",
                         "",
                         "");
@@ -272,17 +124,15 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
         }
 
         [Theory]
-        [MemberData(nameof(ConnectionAdapterData))]
-        public async Task ConnectionClosedIfExceptionThrownAfterWrite(ListenOptions listenOptions)
+        [MemberData(nameof(ConnectionFilterData))]
+        public async Task ConnectionClosedIfExeptionThrownAfterWrite(TestServiceContext testContext)
         {
-            var testContext = new TestServiceContext();
-
             using (var server = new TestServer(async httpContext =>
             {
                 var response = httpContext.Response;
                 await response.Body.WriteAsync(Encoding.ASCII.GetBytes("Hello World!"), 0, 12);
                 throw new Exception();
-            }, testContext, listenOptions))
+            }, testContext))
             {
                 using (var connection = server.CreateConnection())
                 {
@@ -305,17 +155,15 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
         }
 
         [Theory]
-        [MemberData(nameof(ConnectionAdapterData))]
-        public async Task ConnectionClosedIfExceptionThrownAfterZeroLengthWrite(ListenOptions listenOptions)
+        [MemberData(nameof(ConnectionFilterData))]
+        public async Task ConnectionClosedIfExeptionThrownAfterZeroLengthWrite(TestServiceContext testContext)
         {
-            var testContext = new TestServiceContext();
-
             using (var server = new TestServer(async httpContext =>
             {
                 var response = httpContext.Response;
                 await response.Body.WriteAsync(new byte[0], 0, 0);
                 throw new Exception();
-            }, testContext, listenOptions))
+            }, testContext))
             {
                 using (var connection = server.CreateConnection())
                 {
@@ -337,11 +185,9 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
         }
 
         [Theory]
-        [MemberData(nameof(ConnectionAdapterData))]
-        public async Task WritesAreFlushedPriorToResponseCompletion(ListenOptions listenOptions)
+        [MemberData(nameof(ConnectionFilterData))]
+        public async Task WritesAreFlushedPriorToResponseCompletion(TestServiceContext testContext)
         {
-            var testContext = new TestServiceContext();
-
             var flushWh = new ManualResetEventSlim();
 
             using (var server = new TestServer(async httpContext =>
@@ -353,11 +199,11 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
                 flushWh.Wait();
 
                 await response.Body.WriteAsync(Encoding.ASCII.GetBytes("World!"), 0, 6);
-            }, testContext, listenOptions))
+            }, testContext))
             {
                 using (var connection = server.CreateConnection())
                 {
-                    await connection.Send(
+                    await connection.SendEnd(
                         "GET / HTTP/1.1",
                         "",
                         "");
@@ -373,44 +219,6 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
                     flushWh.Set();
 
                     await connection.ReceiveEnd(
-                        "6",
-                        "World!",
-                        "0",
-                        "",
-                        "");
-                }
-            }
-        }
-
-        [Theory]
-        [MemberData(nameof(ConnectionAdapterData))]
-        public async Task ChunksCanBeWrittenManually(ListenOptions listenOptions)
-        {
-            var testContext = new TestServiceContext();
-
-            using (var server = new TestServer(async httpContext =>
-            {
-                var response = httpContext.Response;
-                response.Headers["Transfer-Encoding"] = "chunked";
-
-                await response.Body.WriteAsync(Encoding.ASCII.GetBytes("6\r\nHello \r\n"), 0, 11);
-                await response.Body.WriteAsync(Encoding.ASCII.GetBytes("6\r\nWorld!\r\n"), 0, 11);
-                await response.Body.WriteAsync(Encoding.ASCII.GetBytes("0\r\n\r\n"), 0, 5);
-            }, testContext, listenOptions))
-            {
-                using (var connection = server.CreateConnection())
-                {
-                    await connection.Send(
-                        "GET / HTTP/1.1",
-                        "",
-                        "");
-                    await connection.ReceiveEnd(
-                        "HTTP/1.1 200 OK",
-                        $"Date: {testContext.DateHeaderValue}",
-                        "Transfer-Encoding: chunked",
-                        "",
-                        "6",
-                        "Hello ",
                         "6",
                         "World!",
                         "0",

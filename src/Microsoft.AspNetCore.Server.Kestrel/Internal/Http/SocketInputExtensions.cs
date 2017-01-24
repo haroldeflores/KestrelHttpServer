@@ -1,9 +1,7 @@
 // Copyright (c) .NET Foundation. All rights reserved.
 // Licensed under the Apache License, Version 2.0. See License.txt in the project root for license information.
 
-using System;
 using System.Threading.Tasks;
-using Microsoft.AspNetCore.Server.Kestrel.Internal.Infrastructure;
 
 namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
 {
@@ -13,16 +11,20 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
         {
             while (input.IsCompleted)
             {
-                var fin = input.CheckFinOrThrow();
+                var fin = input.RemoteIntakeFin;
 
                 var begin = input.ConsumingStart();
                 int actual;
                 var end = begin.CopyTo(buffer, offset, count, out actual);
                 input.ConsumingComplete(end, end);
 
-                if (actual != 0 || fin)
+                if (actual != 0)
                 {
                     return new ValueTask<int>(actual);
+                }
+                else if (fin)
+                {
+                    return new ValueTask<int>(0);
                 }
             }
 
@@ -35,54 +37,20 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
             {
                 await input;
 
-                var fin = input.CheckFinOrThrow();
+                var fin = input.RemoteIntakeFin;
 
                 var begin = input.ConsumingStart();
                 int actual;
                 var end = begin.CopyTo(buffer, offset, count, out actual);
                 input.ConsumingComplete(end, end);
 
-                if (actual != 0 || fin)
+                if (actual != 0)
                 {
                     return actual;
                 }
-            }
-        }
-
-        public static ValueTask<ArraySegment<byte>> PeekAsync(this SocketInput input)
-        {
-            while (input.IsCompleted)
-            {
-                var fin = input.CheckFinOrThrow();
-
-                var begin = input.ConsumingStart();
-                var segment = begin.PeekArraySegment();
-                input.ConsumingComplete(begin, begin);
-
-                if (segment.Count != 0 || fin)
+                else if (fin)
                 {
-                    return new ValueTask<ArraySegment<byte>>(segment);
-                }
-            }
-
-            return new ValueTask<ArraySegment<byte>>(input.PeekAsyncAwaited());
-        }
-
-        private static async Task<ArraySegment<byte>> PeekAsyncAwaited(this SocketInput input)
-        {
-            while (true)
-            {
-                await input;
-
-                var fin = input.CheckFinOrThrow();
-
-                var begin = input.ConsumingStart();
-                var segment = begin.PeekArraySegment();
-                input.ConsumingComplete(begin, begin);
-
-                if (segment.Count != 0 || fin)
-                {
-                    return segment;
+                    return 0;
                 }
             }
         }

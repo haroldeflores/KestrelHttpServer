@@ -3,52 +3,62 @@
 
 using System;
 using System.Diagnostics;
-using System.Runtime.CompilerServices;
 using System.Text;
-using Microsoft.AspNetCore.Http;
 
 namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Infrastructure
 {
     public static class MemoryPoolIteratorExtensions
     {
+        private static readonly Encoding _utf8 = Encoding.UTF8;
+
+        public const string HttpConnectMethod = "CONNECT";
+        public const string HttpDeleteMethod = "DELETE";
+        public const string HttpGetMethod = "GET";
+        public const string HttpHeadMethod = "HEAD";
+        public const string HttpPatchMethod = "PATCH";
+        public const string HttpPostMethod = "POST";
+        public const string HttpPutMethod = "PUT";
+        public const string HttpOptionsMethod = "OPTIONS";
+        public const string HttpTraceMethod = "TRACE";
+
         public const string Http10Version = "HTTP/1.0";
         public const string Http11Version = "HTTP/1.1";
 
         // readonly primitive statics can be Jit'd to consts https://github.com/dotnet/coreclr/issues/1079
-        private readonly static ulong _httpConnectMethodLong = GetAsciiStringAsLong("CONNECT ");
-        private readonly static ulong _httpDeleteMethodLong = GetAsciiStringAsLong("DELETE \0");
-        private readonly static ulong _httpGetMethodLong = GetAsciiStringAsLong("GET \0\0\0\0");
-        private readonly static ulong _httpHeadMethodLong = GetAsciiStringAsLong("HEAD \0\0\0");
-        private readonly static ulong _httpPatchMethodLong = GetAsciiStringAsLong("PATCH \0\0");
-        private readonly static ulong _httpPostMethodLong = GetAsciiStringAsLong("POST \0\0\0");
-        private readonly static ulong _httpPutMethodLong = GetAsciiStringAsLong("PUT \0\0\0\0");
-        private readonly static ulong _httpOptionsMethodLong = GetAsciiStringAsLong("OPTIONS ");
-        private readonly static ulong _httpTraceMethodLong = GetAsciiStringAsLong("TRACE \0\0");
+        private readonly static long _httpConnectMethodLong = GetAsciiStringAsLong("CONNECT ");
+        private readonly static long _httpDeleteMethodLong = GetAsciiStringAsLong("DELETE \0");
+        private readonly static long _httpGetMethodLong = GetAsciiStringAsLong("GET \0\0\0\0");
+        private readonly static long _httpHeadMethodLong = GetAsciiStringAsLong("HEAD \0\0\0");
+        private readonly static long _httpPatchMethodLong = GetAsciiStringAsLong("PATCH \0\0");
+        private readonly static long _httpPostMethodLong = GetAsciiStringAsLong("POST \0\0\0");
+        private readonly static long _httpPutMethodLong = GetAsciiStringAsLong("PUT \0\0\0\0");
+        private readonly static long _httpOptionsMethodLong = GetAsciiStringAsLong("OPTIONS ");
+        private readonly static long _httpTraceMethodLong = GetAsciiStringAsLong("TRACE \0\0");
 
-        private readonly static ulong _http10VersionLong = GetAsciiStringAsLong("HTTP/1.0");
-        private readonly static ulong _http11VersionLong = GetAsciiStringAsLong("HTTP/1.1");
+        private readonly static long _http10VersionLong = GetAsciiStringAsLong("HTTP/1.0");
+        private readonly static long _http11VersionLong = GetAsciiStringAsLong("HTTP/1.1");
 
-        private readonly static ulong _mask8Chars = GetMaskAsLong(new byte[] { 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff });
-        private readonly static ulong _mask7Chars = GetMaskAsLong(new byte[] { 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x00 });
-        private readonly static ulong _mask6Chars = GetMaskAsLong(new byte[] { 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x00, 0x00 });
-        private readonly static ulong _mask5Chars = GetMaskAsLong(new byte[] { 0xff, 0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00 });
-        private readonly static ulong _mask4Chars = GetMaskAsLong(new byte[] { 0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00 });
+        private readonly static long _mask8Chars = GetMaskAsLong(new byte[] { 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff });
+        private readonly static long _mask7Chars = GetMaskAsLong(new byte[] { 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x00 });
+        private readonly static long _mask6Chars = GetMaskAsLong(new byte[] { 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x00, 0x00 });
+        private readonly static long _mask5Chars = GetMaskAsLong(new byte[] { 0xff, 0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00 });
+        private readonly static long _mask4Chars = GetMaskAsLong(new byte[] { 0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00 });
 
-        private readonly static Tuple<ulong, ulong, string>[] _knownMethods = new Tuple<ulong, ulong, string>[8];
+        private readonly static Tuple<long, long, string>[] _knownMethods = new Tuple<long, long, string>[8];
 
         static MemoryPoolIteratorExtensions()
         {
-            _knownMethods[0] = Tuple.Create(_mask4Chars, _httpPutMethodLong, HttpMethods.Put);
-            _knownMethods[1] = Tuple.Create(_mask5Chars, _httpPostMethodLong, HttpMethods.Post);
-            _knownMethods[2] = Tuple.Create(_mask5Chars, _httpHeadMethodLong, HttpMethods.Head);
-            _knownMethods[3] = Tuple.Create(_mask6Chars, _httpTraceMethodLong, HttpMethods.Trace);
-            _knownMethods[4] = Tuple.Create(_mask6Chars, _httpPatchMethodLong, HttpMethods.Patch);
-            _knownMethods[5] = Tuple.Create(_mask7Chars, _httpDeleteMethodLong, HttpMethods.Delete);
-            _knownMethods[6] = Tuple.Create(_mask8Chars, _httpConnectMethodLong, HttpMethods.Connect);
-            _knownMethods[7] = Tuple.Create(_mask8Chars, _httpOptionsMethodLong, HttpMethods.Options);
+            _knownMethods[0] = Tuple.Create(_mask4Chars, _httpPutMethodLong, HttpPutMethod);
+            _knownMethods[1] = Tuple.Create(_mask5Chars, _httpPostMethodLong, HttpPostMethod);
+            _knownMethods[2] = Tuple.Create(_mask5Chars, _httpHeadMethodLong, HttpHeadMethod);
+            _knownMethods[3] = Tuple.Create(_mask6Chars, _httpTraceMethodLong, HttpTraceMethod);
+            _knownMethods[4] = Tuple.Create(_mask6Chars, _httpPatchMethodLong, HttpPatchMethod);
+            _knownMethods[5] = Tuple.Create(_mask7Chars, _httpDeleteMethodLong, HttpDeleteMethod);
+            _knownMethods[6] = Tuple.Create(_mask8Chars, _httpConnectMethodLong, HttpConnectMethod);
+            _knownMethods[7] = Tuple.Create(_mask8Chars, _httpOptionsMethodLong, HttpOptionsMethod);
         }
 
-        private unsafe static ulong GetAsciiStringAsLong(string str)
+        private unsafe static long GetAsciiStringAsLong(string str)
         {
             Debug.Assert(str.Length == 8, "String must be exactly 8 (ASCII) characters long.");
 
@@ -56,63 +66,168 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Infrastructure
 
             fixed (byte* ptr = &bytes[0])
             {
-                return *(ulong*)ptr;
+                return *(long*)ptr;
             }
         }
-        private unsafe static ulong GetMaskAsLong(byte[] bytes)
+        private unsafe static long GetMaskAsLong(byte[] bytes)
         {
             Debug.Assert(bytes.Length == 8, "Mask must be exactly 8 bytes long.");
 
             fixed (byte* ptr = bytes)
             {
-                return *(ulong*)ptr;
+                return *(long*)ptr;
             }
         }
 
-        public static string GetAsciiStringEscaped(this MemoryPoolIterator start, MemoryPoolIterator end, int maxChars)
+        public unsafe static string GetAsciiString(this MemoryPoolIterator start, MemoryPoolIterator end)
         {
-            var sb = new StringBuilder();
-            var scan = start;
-
-            while (maxChars > 0 && (scan.Block != end.Block || scan.Index != end.Index))
+            if (start.IsDefault || end.IsDefault)
             {
-                var ch = scan.Take();
-                sb.Append(ch < 0x20 || ch >= 0x7F ? $"<0x{ch.ToString("X2")}>" : ((char)ch).ToString());
-                maxChars--;
+                return null;
             }
 
-            if (scan.Block != end.Block || scan.Index != end.Index)
+            var length = start.GetLength(end);
+
+            if (length == 0)
             {
-                sb.Append("...");
+                return null;
             }
 
-            return sb.ToString();
+            var inputOffset = start.Index;
+            var block = start.Block;
+
+            var asciiString = new string('\0', length);
+
+            fixed (char* outputStart = asciiString)
+            {
+                var output = outputStart;
+                var remaining = length;
+
+                var endBlock = end.Block;
+                var endIndex = end.Index;
+
+                var outputOffset = 0;
+                while (true)
+                {
+                    int following = (block != endBlock ? block.End : endIndex) - inputOffset;
+
+                    if (following > 0)
+                    {
+                        if (!AsciiUtilities.TryGetAsciiString(block.DataFixedPtr + inputOffset, output + outputOffset, following))
+                        {
+                            throw new BadHttpRequestException("The input string contains non-ASCII or null characters.");
+                        }
+
+                        outputOffset += following;
+                        remaining -= following;
+                    }
+
+                    if (remaining == 0)
+                    {
+                        break;
+                    }
+
+                    block = block.Next;
+                    inputOffset = block.Start;
+                }
+            }
+
+            return asciiString;
         }
 
-        public static ArraySegment<byte> PeekArraySegment(this MemoryPoolIterator iter)
+        public static string GetUtf8String(this MemoryPoolIterator start, MemoryPoolIterator end)
         {
-            if (iter.IsDefault || iter.IsEnd)
+            if (start.IsDefault || end.IsDefault)
+            {
+                return default(string);
+            }
+            if (end.Block == start.Block)
+            {
+                return _utf8.GetString(start.Block.Array, start.Index, end.Index - start.Index);
+            }
+
+            var decoder = _utf8.GetDecoder();
+
+            var length = start.GetLength(end);
+            var charLength = length * 2;
+            var chars = new char[charLength];
+            var charIndex = 0;
+
+            var block = start.Block;
+            var index = start.Index;
+            var remaining = length;
+            while (true)
+            {
+                int bytesUsed;
+                int charsUsed;
+                bool completed;
+                var following = block.End - index;
+                if (remaining <= following)
+                {
+                    decoder.Convert(
+                        block.Array,
+                        index,
+                        remaining,
+                        chars,
+                        charIndex,
+                        charLength - charIndex,
+                        true,
+                        out bytesUsed,
+                        out charsUsed,
+                        out completed);
+                    return new string(chars, 0, charIndex + charsUsed);
+                }
+                else if (block.Next == null)
+                {
+                    decoder.Convert(
+                        block.Array,
+                        index,
+                        following,
+                        chars,
+                        charIndex,
+                        charLength - charIndex,
+                        true,
+                        out bytesUsed,
+                        out charsUsed,
+                        out completed);
+                    return new string(chars, 0, charIndex + charsUsed);
+                }
+                else
+                {
+                    decoder.Convert(
+                        block.Array,
+                        index,
+                        following,
+                        chars,
+                        charIndex,
+                        charLength - charIndex,
+                        false,
+                        out bytesUsed,
+                        out charsUsed,
+                        out completed);
+                    charIndex += charsUsed;
+                    remaining -= following;
+                    block = block.Next;
+                    index = block.Start;
+                }
+            }
+        }
+
+        public static ArraySegment<byte> GetArraySegment(this MemoryPoolIterator start, MemoryPoolIterator end)
+        {
+            if (start.IsDefault || end.IsDefault)
             {
                 return default(ArraySegment<byte>);
             }
-
-            if (iter.Index < iter.Block.End)
+            if (end.Block == start.Block)
             {
-                return new ArraySegment<byte>(iter.Block.Array, iter.Index, iter.Block.End - iter.Index);
+                return new ArraySegment<byte>(start.Block.Array, start.Index, end.Index - start.Index);
             }
 
-            var block = iter.Block.Next;
-            while (block != null)
-            {
-                if (block.Start < block.End)
-                {
-                    return new ArraySegment<byte>(block.Array, block.Start, block.End - block.Start);
-                }
-                block = block.Next;
-            }
-
-            // The following should be unreachable due to the IsEnd check above.
-            throw new InvalidOperationException("This should be unreachable!");
+            var length = start.GetLength(end);
+            var array = new byte[length];
+            start.CopyTo(array, 0, length, out length);
+            return new ArraySegment<byte>(array, 0, length);
         }
 
         /// <summary>
@@ -129,20 +244,14 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Infrastructure
         /// <param name="begin">The iterator from which to start the known string lookup.</param>
         /// <param name="knownMethod">A reference to a pre-allocated known string, if the input matches any.</param>
         /// <returns><c>true</c> if the input matches a known string, <c>false</c> otherwise.</returns>
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static bool GetKnownMethod(this MemoryPoolIterator begin, out string knownMethod)
         {
             knownMethod = null;
-
-            ulong value;
-            if (!begin.TryPeekLong(out value))
-            {
-                return false;
-            }
+            var value = begin.PeekLong();
 
             if ((value & _mask4Chars) == _httpGetMethodLong)
             {
-                knownMethod = HttpMethods.Get;
+                knownMethod = HttpGetMethod;
                 return true;
             }
             foreach (var x in _knownMethods)
@@ -170,16 +279,10 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Infrastructure
         /// <param name="begin">The iterator from which to start the known string lookup.</param>
         /// <param name="knownVersion">A reference to a pre-allocated known string, if the input matches any.</param>
         /// <returns><c>true</c> if the input matches a known string, <c>false</c> otherwise.</returns>
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static bool GetKnownVersion(this MemoryPoolIterator begin, out string knownVersion)
         {
             knownVersion = null;
-
-            ulong value;
-            if (!begin.TryPeekLong(out value))
-            {
-                return false;
-            }
+            var value = begin.PeekLong();
 
             if (value == _http11VersionLong)
             {

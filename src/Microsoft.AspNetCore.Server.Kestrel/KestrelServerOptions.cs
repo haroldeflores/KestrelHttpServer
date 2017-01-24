@@ -2,8 +2,7 @@
 // Licensed under the Apache License, Version 2.0. See License.txt in the project root for license information.
 
 using System;
-using System.Collections.Generic;
-using System.Net;
+using Microsoft.AspNetCore.Server.Kestrel.Filter;
 
 namespace Microsoft.AspNetCore.Server.Kestrel
 {
@@ -12,13 +11,9 @@ namespace Microsoft.AspNetCore.Server.Kestrel
     /// </summary>
     public class KestrelServerOptions
     {
-        /// <summary>
-        /// Configures the endpoints that Kestrel should listen to.
-        /// </summary>
-        /// <remarks>
-        /// If this list is empty, the server.urls setting (e.g. UseUrls) is used.
-        /// </remarks>
-        internal List<ListenOptions> ListenOptions { get; } = new List<ListenOptions>();
+        // Matches the default client_max_body_size in nginx.  Also large enough that most requests
+        // should be under the limit.
+        private long? _maxRequestBufferSize = 1024 * 1024;
 
         /// <summary>
         /// Gets or sets whether the <c>Server</c> header should be included in each response.
@@ -29,41 +24,52 @@ namespace Microsoft.AspNetCore.Server.Kestrel
         public bool AddServerHeader { get; set; } = true;
 
         /// <summary>
-        /// Enables the Listen options callback to resolve and use services registered by the application during startup.
+        /// Enables the UseKestrel options callback to resolve and use services registered by the application during startup.
         /// Typically initialized by <see cref="Hosting.WebHostBuilderKestrelExtensions.UseKestrel(Hosting.IWebHostBuilder, Action{KestrelServerOptions})"/>.
         /// </summary>
         public IServiceProvider ApplicationServices { get; set; }
 
         /// <summary>
-        /// <para>
-        /// This property is obsolete and will be removed in a future version.
-        /// Use <c>Limits.MaxRequestBufferSize</c> instead.
-        /// </para>
-        /// <para>
-        /// Gets or sets the maximum size of the request buffer.
-        /// </para>
+        /// Gets or sets an <see cref="IConnectionFilter"/> that allows each connection <see cref="System.IO.Stream"/>
+        /// to be intercepted and transformed.
+        /// Configured by the <c>UseHttps()</c> and <see cref="Hosting.KestrelServerOptionsConnectionLoggingExtensions.UseConnectionLogging(KestrelServerOptions)"/>
+        /// extension methods.
         /// </summary>
         /// <remarks>
-        /// When set to null, the size of the request buffer is unlimited.
+        /// Defaults to null.
+        /// </remarks>
+        public IConnectionFilter ConnectionFilter { get; set; }
+
+        /// <summary>
+        /// Maximum size of the request buffer.
+        /// If value is null, the size of the request buffer is unlimited.
+        /// </summary>
+        /// <remarks>
         /// Defaults to 1,048,576 bytes (1 MB).
         /// </remarks>
-        [Obsolete("This property is obsolete and will be removed in a future version. Use Limits.MaxRequestBufferSize instead.")]
         public long? MaxRequestBufferSize
         {
             get
             {
-                return Limits.MaxRequestBufferSize;
+                return _maxRequestBufferSize;
             }
             set
             {
-                Limits.MaxRequestBufferSize = value;
+                if (value.HasValue && value.Value <= 0)
+                {
+                    throw new ArgumentOutOfRangeException("value", "Value must be null or a positive integer.");
+                }
+                _maxRequestBufferSize = value;
             }
         }
 
         /// <summary>
-        /// Provides access to request limit options.
+        /// Set to false to enable Nagle's algorithm for all connections.
         /// </summary>
-        public KestrelServerLimits Limits { get; } = new KestrelServerLimits();
+        /// <remarks>
+        /// Defaults to true.
+        /// </remarks>
+        public bool NoDelay { get; set; } = true;
 
         /// <summary>
         /// The amount of time after the server begins shutting down before connections will be forcefully closed.
@@ -107,112 +113,6 @@ namespace Microsoft.AspNetCore.Server.Kestrel
 
                 return threadCount;
             }
-        }
-
-        /// <summary>
-        /// Bind to given IP address and port.
-        /// </summary>
-        public void Listen(IPAddress address, int port)
-        {
-            Listen(address, port, _ => { });
-        }
-
-        /// <summary>
-        /// Bind to given IP address and port.
-        /// The callback configures endpoint-specific settings.
-        /// </summary>
-        public void Listen(IPAddress address, int port, Action<ListenOptions> configure)
-        {
-            if (address == null)
-            {
-                throw new ArgumentNullException(nameof(address));
-            }
-
-            Listen(new IPEndPoint(address, port), configure);
-        }
-
-        /// <summary>
-        /// Bind to given IP endpoint.
-        /// </summary>
-        public void Listen(IPEndPoint endPoint)
-        {
-            Listen(endPoint, _ => { });
-        }
-
-        /// <summary>
-        /// Bind to given IP address and port.
-        /// The callback configures endpoint-specific settings.
-        /// </summary>
-        public void Listen(IPEndPoint endPoint, Action<ListenOptions> configure)
-        {
-            if (endPoint == null)
-            {
-                throw new ArgumentNullException(nameof(endPoint));
-            }
-            if (configure == null)
-            {
-                throw new ArgumentNullException(nameof(configure));
-            }
-
-            var listenOptions = new ListenOptions(endPoint) { KestrelServerOptions = this };
-            configure(listenOptions);
-            ListenOptions.Add(listenOptions);
-        }
-
-        /// <summary>
-        /// Bind to given Unix domain socket path.
-        /// </summary>
-        public void ListenUnixSocket(string socketPath)
-        {
-            ListenUnixSocket(socketPath, _ => { });
-        }
-
-        /// <summary>
-        /// Bind to given Unix domain socket path.
-        /// Specify callback to configure endpoint-specific settings.
-        /// </summary>
-        public void ListenUnixSocket(string socketPath, Action<ListenOptions> configure)
-        {
-            if (socketPath == null)
-            {
-                throw new ArgumentNullException(nameof(socketPath));
-            }
-            if (socketPath.Length == 0 || socketPath[0] != '/')
-            {
-                throw new ArgumentException("Unix socket path must be absolute.", nameof(socketPath));
-            }
-            if (configure == null)
-            {
-                throw new ArgumentNullException(nameof(configure));
-            }
-
-            var listenOptions = new ListenOptions(socketPath) { KestrelServerOptions = this };
-            configure(listenOptions);
-            ListenOptions.Add(listenOptions);
-        }
-
-        /// <summary>
-        /// Open a socket file descriptor.
-        /// </summary>
-        public void ListenHandle(ulong handle)
-        {
-            ListenHandle(handle, _ => { });
-        }
-
-        /// <summary>
-        /// Open a socket file descriptor.
-        /// The callback configures endpoint-specific settings.
-        /// </summary>
-        public void ListenHandle(ulong handle, Action<ListenOptions> configure)
-        {
-            if (configure == null)
-            {
-                throw new ArgumentNullException(nameof(configure));
-            }
-
-            var listenOptions = new ListenOptions(handle) { KestrelServerOptions = this };
-            configure(listenOptions);
-            ListenOptions.Add(listenOptions);
         }
     }
 }

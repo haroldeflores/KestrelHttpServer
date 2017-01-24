@@ -2,8 +2,9 @@
 // Licensed under the Apache License, Version 2.0. See License.txt in the project root for license information.
 
 using System.Threading.Tasks;
-using Microsoft.AspNetCore.Testing;
-using Microsoft.Extensions.Internal;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Server.Kestrel;
+using Microsoft.AspNetCore.Server.Kestrel.Internal.Infrastructure;
 using Xunit;
 
 namespace Microsoft.AspNetCore.Server.KestrelTests
@@ -18,13 +19,11 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
                 ServerOptions = { AddServerHeader = true }
             };
 
-            using (var server = new TestServer(ctx => TaskCache.CompletedTask, testContext))
+            using (var server = new TestServer(ctx => TaskUtilities.CompletedTask, testContext))
             {
                 using (var connection = server.CreateConnection())
                 {
-                    await connection.Send(
-                        "GET / HTTP/1.1",
-                        "",
+                    await connection.SendEnd(
                         "GET / HTTP/1.0",
                         "",
                         "");
@@ -33,13 +32,6 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
                         "HTTP/1.1 200 OK",
                         $"Date: {testContext.DateHeaderValue}",
                         "Server: Kestrel",
-                        "Content-Length: 0",
-                        "",
-                        "HTTP/1.1 200 OK",
-                        "Connection: close",
-                        $"Date: {testContext.DateHeaderValue}",
-                        "Server: Kestrel",
-                        "Content-Length: 0",
                         "",
                         "");
                 }

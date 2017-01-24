@@ -4,11 +4,9 @@
 using System;
 using System.Collections.Generic;
 using System.Runtime.ExceptionServices;
-using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Hosting;
-using Microsoft.AspNetCore.Server.Kestrel.Internal.Http;
 using Microsoft.AspNetCore.Server.Kestrel.Internal.Infrastructure;
 using Microsoft.AspNetCore.Server.Kestrel.Internal.Networking;
 using Microsoft.Extensions.Logging;
@@ -20,30 +18,19 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal
     /// </summary>
     public class KestrelThread
     {
-        public const long HeartbeatMilliseconds = 1000;
-
-        private static readonly Action<object, object> _postCallbackAdapter = (callback, state) => ((Action<object>)callback).Invoke(state);
-        private static readonly Action<object, object> _postAsyncCallbackAdapter = (callback, state) => ((Action<object>)callback).Invoke(state);
-        private static readonly Libuv.uv_walk_cb _heartbeatWalkCallback = (ptr, arg) =>
-        {
-            var streamHandle = UvMemory.FromIntPtr<UvHandle>(ptr) as UvStreamHandle;
-            var thisHandle = GCHandle.FromIntPtr(arg);
-            var kestrelThread = (KestrelThread)thisHandle.Target;
-            streamHandle?.Connection?.Tick(kestrelThread.Now);
-        };
-
         // maximum times the work queues swapped and are processed in a single pass
         // as completing a task may immediately have write data to put on the network
         // otherwise it needs to wait till the next pass of the libuv loop
-        private readonly int _maxLoops = 8;
+        private const int _maxLoops = 8;
+
+        private static readonly Action<object, object> _postCallbackAdapter = (callback, state) => ((Action<object>)callback).Invoke(state);
+        private static readonly Action<object, object> _postAsyncCallbackAdapter = (callback, state) => ((Action<object>)callback).Invoke(state);
 
         private readonly KestrelEngine _engine;
         private readonly IApplicationLifetime _appLifetime;
         private readonly Thread _thread;
-        private readonly TaskCompletionSource<object> _threadTcs = new TaskCompletionSource<object>();
         private readonly UvLoopHandle _loop;
         private readonly UvAsyncHandle _post;
-        private readonly UvTimerHandle _heartbeatTimer;
         private Queue<Work> _workAdding = new Queue<Work>(1024);
         private Queue<Work> _workRunning = new Queue<Work>(1024);
         private Queue<CloseHandle> _closeHandleAdding = new Queue<CloseHandle>(256);
@@ -55,8 +42,6 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal
         private ExceptionDispatchInfo _closeError;
         private readonly IKestrelTrace _log;
         private readonly IThreadPool _threadPool;
-        private readonly TimeSpan _shutdownTimeout;
-        private IntPtr _thisPtr;
 
         public KestrelThread(KestrelEngine engine)
         {
@@ -64,12 +49,10 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal
             _appLifetime = engine.AppLifetime;
             _log = engine.Log;
             _threadPool = engine.ThreadPool;
-            _shutdownTimeout = engine.ServerOptions.ShutdownTimeout;
             _loop = new UvLoopHandle(_log);
             _post = new UvAsyncHandle(_log);
             _thread = new Thread(ThreadStart);
             _thread.Name = "KestrelThread - libuv";
-            _heartbeatTimer = new UvTimerHandle(_log);
 #if !DEBUG
             // Mark the thread as being as unimportant to keeping the process alive.
             // Don't do this for debug builds, so we know if the thread isn't terminating.
@@ -77,34 +60,15 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal
 #endif
             QueueCloseHandle = PostCloseHandle;
             QueueCloseAsyncHandle = EnqueueCloseHandle;
-            Memory = new MemoryPool();
-            WriteReqPool = new WriteReqPool(this, _log);
-            ConnectionManager = new ConnectionManager(this, _threadPool);
-        }
-
-        // For testing
-        internal KestrelThread(KestrelEngine engine, int maxLoops)
-            : this(engine)
-        {
-            _maxLoops = maxLoops;
         }
 
         public UvLoopHandle Loop { get { return _loop; } }
-
-        public MemoryPool Memory { get; }
-
-        public ConnectionManager ConnectionManager { get; }
-
-        public WriteReqPool WriteReqPool { get; }
 
         public ExceptionDispatchInfo FatalError { get { return _closeError; } }
 
         public Action<Action<IntPtr>, IntPtr> QueueCloseHandle { get; }
 
         private Action<Action<IntPtr>, IntPtr> QueueCloseAsyncHandle { get; }
-
-        // The cached result of Loop.Now() which is a timestamp in milliseconds
-        private long Now { get; set; }
 
         public Task StartAsync()
         {
@@ -113,7 +77,13 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal
             return tcs.Task;
         }
 
-        public async Task StopAsync(TimeSpan timeout)
+        // This must be called from the libuv event loop.
+        public void AllowStop()
+        {
+            _post.Unreference();
+        }
+
+        public void Stop(TimeSpan timeout)
         {
             lock (_startSync)
             {
@@ -123,37 +93,28 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal
                 }
             }
 
-            if (!_threadTcs.Task.IsCompleted)
+            if (_thread.IsAlive)
             {
-                // These operations need to run on the libuv thread so it only makes
-                // sense to attempt execution if it's still running
-                await DisposeConnectionsAsync().ConfigureAwait(false);
-
-                var stepTimeout = TimeSpan.FromTicks(timeout.Ticks / 3);
-
-                Post(t => t.AllowStop());
-                if (!await WaitAsync(_threadTcs.Task, stepTimeout).ConfigureAwait(false))
+                var stepTimeout = (int)(timeout.TotalMilliseconds / 2);
+                try
                 {
-                    try
+                    Post(t => t.OnStopRude());
+                    if (!_thread.Join(stepTimeout))
                     {
-                        Post(t => t.OnStopRude());
-                        if (!await WaitAsync(_threadTcs.Task, stepTimeout).ConfigureAwait(false))
+                        Post(t => t.OnStopImmediate());
+                        if (!_thread.Join(stepTimeout))
                         {
-                            Post(t => t.OnStopImmediate());
-                            if (!await WaitAsync(_threadTcs.Task, stepTimeout).ConfigureAwait(false))
-                            {
-                                _log.LogError(0, null, "KestrelThread.StopAsync failed to terminate libuv thread.");
-                            }
+                            _log.LogError(0, null, "KestrelThread.Stop failed to terminate libuv thread.");
                         }
                     }
-                    catch (ObjectDisposedException)
+                }
+                catch (ObjectDisposedException)
+                {
+                    // REVIEW: Should we log something here?
+                    // Until we rework this logic, ODEs are bound to happen sometimes.
+                    if (!_thread.Join(stepTimeout))
                     {
-                        // REVIEW: Should we log something here?
-                        // Until we rework this logic, ODEs are bound to happen sometimes.
-                        if (!await WaitAsync(_threadTcs.Task, stepTimeout).ConfigureAwait(false))
-                        {
-                            _log.LogError(0, null, "KestrelThread.StopAsync failed to terminate libuv thread.");
-                        }
+                        _log.LogError(0, null, "KestrelThread.Stop failed to terminate libuv thread.");
                     }
                 }
             }
@@ -162,45 +123,6 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal
             {
                 _closeError.Throw();
             }
-        }
-
-        private async Task DisposeConnectionsAsync()
-        {
-            try
-            {
-                // Close and wait for all connections
-                if (!await ConnectionManager.WalkConnectionsAndCloseAsync(_shutdownTimeout).ConfigureAwait(false))
-                {
-                    _log.NotAllConnectionsClosedGracefully();
-
-                    if (!await ConnectionManager.WalkConnectionsAndAbortAsync(TimeSpan.FromSeconds(1)).ConfigureAwait(false))
-                    {
-                        _log.NotAllConnectionsAborted();
-                    }
-                }
-
-                var result = await WaitAsync(PostAsync(state =>
-                {
-                    var listener = (KestrelThread)state;
-                    listener.WriteReqPool.Dispose();
-                },
-                this), _shutdownTimeout).ConfigureAwait(false);
-
-                if (!result)
-                {
-                    _log.LogError(0, null, "Disposing write requests failed");
-                }
-            }
-            finally
-            {
-                Memory.Dispose();
-            }
-        }
-
-        private void AllowStop()
-        {
-            _heartbeatTimer.Stop();
-            _post.Unreference();
         }
 
         private void OnStopRude()
@@ -263,16 +185,13 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal
 
         public void Walk(Action<IntPtr> callback)
         {
-            Walk((ptr, arg) => callback(ptr), IntPtr.Zero);
-        }
-
-        private void Walk(Libuv.uv_walk_cb callback, IntPtr arg)
-        {
             _engine.Libuv.walk(
                 _loop,
-                callback,
-                arg
-                );
+                (ptr, arg) =>
+                {
+                    callback(ptr);
+                },
+                IntPtr.Zero);
         }
 
         private void PostCloseHandle(Action<IntPtr> callback, IntPtr handle)
@@ -298,8 +217,6 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal
                 {
                     _loop.Init(_engine.Libuv);
                     _post.Init(_loop, OnPost, EnqueueCloseHandle);
-                    _heartbeatTimer.Init(_loop, EnqueueCloseHandle);
-                    _heartbeatTimer.Start(OnHeartbeat, timeout: HeartbeatMilliseconds, repeat: HeartbeatMilliseconds);
                     _initCompleted = true;
                     tcs.SetResult(0);
                 }
@@ -310,14 +227,9 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal
                 }
             }
 
-            // This is used to access a 64-bit timestamp (this.Now) using a potentially 32-bit IntPtr.
-            var thisHandle = GCHandle.Alloc(this, GCHandleType.Weak);
-
             try
             {
-                _thisPtr = GCHandle.ToIntPtr(thisHandle);
-
-                _loop.Run();
+                var ran1 = _loop.Run();
                 if (_stopImmediate)
                 {
                     // thread-abort form of exit, resources will be leaked
@@ -327,10 +239,9 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal
                 // run the loop one more time to delete the open handles
                 _post.Reference();
                 _post.Dispose();
-                _heartbeatTimer.Dispose();
 
                 // Ensure the Dispose operations complete in the event loop.
-                _loop.Run();
+                var ran2 = _loop.Run();
 
                 _loop.Dispose();
             }
@@ -340,11 +251,6 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal
                 // Request shutdown so we can rethrow this exception
                 // in Stop which should be observable.
                 _appLifetime.StopApplication();
-            }
-            finally
-            {
-                thisHandle.Free();
-                _threadTcs.SetResult(null);
             }
         }
 
@@ -358,12 +264,6 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal
                 wasWork = DoPostCloseHandle() || wasWork;
                 loopsRemaining--;
             } while (wasWork && loopsRemaining > 0);
-        }
-
-        private void OnHeartbeat(UvTimerHandle timer)
-        {
-            Now = Loop.Now();
-            Walk(_heartbeatWalkCallback, _thisPtr);
         }
 
         private bool DoPostWork()
@@ -433,11 +333,6 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal
             }
 
             return wasWork;
-        }
-
-        private static async Task<bool> WaitAsync(Task task, TimeSpan timeout)
-        {
-            return await Task.WhenAny(task, Task.Delay(timeout)).ConfigureAwait(false) == task;
         }
 
         private struct Work

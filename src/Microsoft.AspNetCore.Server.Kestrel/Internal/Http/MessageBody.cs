@@ -2,22 +2,17 @@
 // Licensed under the Apache License, Version 2.0. See License.txt in the project root for license information.
 
 using System;
-using System.IO;
+using System.Numerics;
 using System.Threading;
 using System.Threading.Tasks;
-using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Server.Kestrel.Internal.Infrastructure;
-using Microsoft.Extensions.Internal;
 
 namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
 {
     public abstract class MessageBody
     {
-        private static readonly MessageBody _zeroContentLengthClose = new ForZeroContentLength(keepAlive: false);
-        private static readonly MessageBody _zeroContentLengthKeepAlive = new ForZeroContentLength(keepAlive: true);
-
         private readonly Frame _context;
-        private bool _send100Continue = true;
+        private int _send100Continue = 1;
 
         protected MessageBody(Frame context)
         {
@@ -26,307 +21,134 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
 
         public bool RequestKeepAlive { get; protected set; }
 
-        public bool RequestUpgrade { get; protected set; }
-
-        public Task<int> ReadAsync(ArraySegment<byte> buffer, CancellationToken cancellationToken = default(CancellationToken))
+        public ValueTask<int> ReadAsync(ArraySegment<byte> buffer, CancellationToken cancellationToken = default(CancellationToken))
         {
-            var task = PeekAsync(cancellationToken);
-
-            if (!task.IsCompleted)
+            var send100Continue = 0;
+            var result = ReadAsyncImplementation(buffer, cancellationToken);
+            if (!result.IsCompleted)
             {
-                TryProduceContinue();
-
-                // Incomplete Task await result
-                return ReadAsyncAwaited(task, buffer);
+                send100Continue = Interlocked.Exchange(ref _send100Continue, 0);
             }
-            else
+            if (send100Continue == 1)
             {
-                var readSegment = task.Result;
-                var consumed = CopyReadSegment(readSegment, buffer);
-
-                return consumed == 0 ? TaskCache<int>.DefaultCompletedTask : Task.FromResult(consumed);
+                _context.FrameControl.ProduceContinue();
             }
-        }
-
-        private async Task<int> ReadAsyncAwaited(ValueTask<ArraySegment<byte>> currentTask, ArraySegment<byte> buffer)
-        {
-            return CopyReadSegment(await currentTask, buffer);
-        }
-
-        private int CopyReadSegment(ArraySegment<byte> readSegment, ArraySegment<byte> buffer)
-        {
-            var consumed = Math.Min(readSegment.Count, buffer.Count);
-
-            if (consumed != 0)
-            {
-                Buffer.BlockCopy(readSegment.Array, readSegment.Offset, buffer.Array, buffer.Offset, consumed);
-                ConsumedBytes(consumed);
-            }
-
-            return consumed;
-        }
-
-        public Task CopyToAsync(Stream destination, CancellationToken cancellationToken = default(CancellationToken))
-        {
-            var peekTask = PeekAsync(cancellationToken);
-
-            while (peekTask.IsCompleted)
-            {
-                // ValueTask uses .GetAwaiter().GetResult() if necessary
-                var segment = peekTask.Result;
-
-                if (segment.Count == 0)
-                {
-                    return TaskCache.CompletedTask;
-                }
-
-                Task destinationTask;
-                try
-                {
-                    destinationTask = destination.WriteAsync(segment.Array, segment.Offset, segment.Count, cancellationToken);
-                }
-                catch
-                {
-                    ConsumedBytes(segment.Count);
-                    throw;
-                }
-
-                if (!destinationTask.IsCompleted)
-                {
-                    return CopyToAsyncDestinationAwaited(destinationTask, segment.Count, destination, cancellationToken);
-                }
-
-                ConsumedBytes(segment.Count);
-
-                // Surface errors if necessary
-                destinationTask.GetAwaiter().GetResult();
-
-                peekTask = PeekAsync(cancellationToken);
-            }
-
-            TryProduceContinue();
-
-            return CopyToAsyncPeekAwaited(peekTask, destination, cancellationToken);
-        }
-
-        private async Task CopyToAsyncPeekAwaited(
-            ValueTask<ArraySegment<byte>> peekTask,
-            Stream destination,
-            CancellationToken cancellationToken = default(CancellationToken))
-        {
-            while (true)
-            {
-                var segment = await peekTask;
-
-                if (segment.Count == 0)
-                {
-                    return;
-                }
-
-                try
-                {
-                    await destination.WriteAsync(segment.Array, segment.Offset, segment.Count, cancellationToken);
-                }
-                finally
-                {
-                    ConsumedBytes(segment.Count);
-                }
-
-                peekTask = PeekAsync(cancellationToken);
-            }
-        }
-
-        private async Task CopyToAsyncDestinationAwaited(
-            Task destinationTask,
-            int bytesConsumed,
-            Stream destination,
-            CancellationToken cancellationToken = default(CancellationToken))
-        {
-            try
-            {
-                await destinationTask;
-            }
-            finally
-            {
-                ConsumedBytes(bytesConsumed);
-            }
-
-            var peekTask = PeekAsync(cancellationToken);
-
-            if (!peekTask.IsCompleted)
-            {
-                TryProduceContinue();
-            }
-
-            await CopyToAsyncPeekAwaited(peekTask, destination, cancellationToken);
+            return result;
         }
 
         public Task Consume(CancellationToken cancellationToken = default(CancellationToken))
         {
-            while (true)
+            ValueTask<int> result;
+            var send100checked = false;
+            do
             {
-                var task = PeekAsync(cancellationToken);
-                if (!task.IsCompleted)
+                result = ReadAsyncImplementation(default(ArraySegment<byte>), cancellationToken);
+                if (!result.IsCompleted)
                 {
-                    TryProduceContinue();
-
-                    // Incomplete Task await result
-                    return ConsumeAwaited(task, cancellationToken);
-                }
-                else
-                {
-                    // ValueTask uses .GetAwaiter().GetResult() if necessary
-                    if (task.Result.Count == 0)
+                    if (!send100checked)
                     {
-                        // Completed Task, end of stream
-                        return TaskCache.CompletedTask;
+                        if (Interlocked.Exchange(ref _send100Continue, 0) == 1)
+                        {
+                            _context.FrameControl.ProduceContinue();
+                        }
+                        send100checked = true;
                     }
-
-                    ConsumedBytes(task.Result.Count);
+                    // Incomplete Task await result
+                    return ConsumeAwaited(result.AsTask(), cancellationToken);
                 }
-            }
-        }
-
-        private async Task ConsumeAwaited(ValueTask<ArraySegment<byte>> currentTask, CancellationToken cancellationToken)
-        {
-            while (true)
-            {
-                var count = (await currentTask).Count;
-
-                if (count == 0)
+                // ValueTask uses .GetAwaiter().GetResult() if necessary
+                else if (result.Result == 0)
                 {
                     // Completed Task, end of stream
-                    return;
+                    return TaskUtilities.CompletedTask;
                 }
 
-                ConsumedBytes(count);
-                currentTask = PeekAsync(cancellationToken);
-            }
+            } while (true);
         }
 
-        private void TryProduceContinue()
+        private async Task ConsumeAwaited(Task<int> currentTask, CancellationToken cancellationToken)
         {
-            if (_send100Continue)
+            if (await currentTask == 0)
             {
-                _context.FrameControl.ProduceContinue();
-                _send100Continue = false;
+                return;
             }
+
+            ValueTask<int> result;
+            do
+            {
+                result = ReadAsyncImplementation(default(ArraySegment<byte>), cancellationToken);
+                if (result.IsCompleted)
+                {
+                    // ValueTask uses .GetAwaiter().GetResult() if necessary
+                    if (result.Result == 0)
+                    {
+                        // Completed Task, end of stream
+                        return;
+                    }
+                    else
+                    {
+                        // Completed Task, get next Task rather than await
+                        continue;
+                    }
+                }
+            } while (await result != 0);
         }
 
-        private void ConsumedBytes(int count)
-        {
-            var scan = _context.Input.ConsumingStart();
-            scan.Skip(count);
-            _context.Input.ConsumingComplete(scan, scan);
-
-            OnConsumedBytes(count);
-        }
-
-        protected abstract ValueTask<ArraySegment<byte>> PeekAsync(CancellationToken cancellationToken);
-
-        protected virtual void OnConsumedBytes(int count)
-        {
-        }
+        public abstract ValueTask<int> ReadAsyncImplementation(ArraySegment<byte> buffer, CancellationToken cancellationToken);
 
         public static MessageBody For(
-            HttpVersion httpVersion,
+            string httpVersion,
             FrameRequestHeaders headers,
             Frame context)
         {
             // see also http://tools.ietf.org/html/rfc2616#section-4.4
-            var keepAlive = httpVersion != HttpVersion.Http10;
 
-            var connection = headers.HeaderConnection;
-            if (connection.Count > 0)
+            var keepAlive = httpVersion != "HTTP/1.0";
+
+            var connection = headers.HeaderConnection.ToString();
+            if (connection.Length > 0)
             {
-                var connectionOptions = FrameHeaders.ParseConnection(connection);
-
-                if ((connectionOptions & ConnectionOptions.Upgrade) == ConnectionOptions.Upgrade)
-                {
-                    return new ForRemainingData(true, context);
-                }
-
-                keepAlive = (connectionOptions & ConnectionOptions.KeepAlive) == ConnectionOptions.KeepAlive;
+                keepAlive = connection.Equals("keep-alive", StringComparison.OrdinalIgnoreCase);
             }
 
-            var transferEncoding = headers.HeaderTransferEncoding;
-            if (transferEncoding.Count > 0)
+            var transferEncoding = headers.HeaderTransferEncoding.ToString();
+            if (transferEncoding.Length > 0)
             {
-                var transferCoding = FrameHeaders.GetFinalTransferCoding(headers.HeaderTransferEncoding);
-
-                // https://tools.ietf.org/html/rfc7230#section-3.3.3
-                // If a Transfer-Encoding header field
-                // is present in a request and the chunked transfer coding is not
-                // the final encoding, the message body length cannot be determined
-                // reliably; the server MUST respond with the 400 (Bad Request)
-                // status code and then close the connection.
-                if (transferCoding != TransferCoding.Chunked)
-                {
-                    context.RejectRequest(RequestRejectionReason.FinalTransferCodingNotChunked, transferEncoding.ToString());
-                }
-
                 return new ForChunkedEncoding(keepAlive, headers, context);
             }
 
-            if (headers.ContentLength.HasValue)
+            var unparsedContentLength = headers.HeaderContentLength.ToString();
+            if (unparsedContentLength.Length > 0)
             {
-                var contentLength = headers.ContentLength.Value;
-                if (contentLength == 0)
+                long contentLength;
+                if (!long.TryParse(unparsedContentLength, out contentLength) || contentLength < 0)
                 {
-                    return keepAlive ? _zeroContentLengthKeepAlive : _zeroContentLengthClose;
+                    context.RejectRequest($"Invalid content length: {unparsedContentLength}");
                 }
-
-                return new ForContentLength(keepAlive, contentLength, context);
-            }
-
-            // Avoid slowing down most common case
-            if (!object.ReferenceEquals(context.Method, HttpMethods.Get))
-            {
-                // If we got here, request contains no Content-Length or Transfer-Encoding header.
-                // Reject with 411 Length Required.
-                if (HttpMethods.IsPost(context.Method) || HttpMethods.IsPut(context.Method))
+                else
                 {
-                    var requestRejectionReason = httpVersion == HttpVersion.Http11 ? RequestRejectionReason.LengthRequired : RequestRejectionReason.LengthRequiredHttp10;
-                    context.RejectRequest(requestRejectionReason, context.Method);
+                    return new ForContentLength(keepAlive, contentLength, context);
                 }
             }
 
-            return keepAlive ? _zeroContentLengthKeepAlive : _zeroContentLengthClose;
+            if (keepAlive)
+            {
+                return new ForContentLength(true, 0, context);
+            }
+
+            return new ForRemainingData(context);
         }
 
         private class ForRemainingData : MessageBody
         {
-            public ForRemainingData(bool upgrade, Frame context)
+            public ForRemainingData(Frame context)
                 : base(context)
             {
-                RequestUpgrade = upgrade;
             }
 
-            protected override ValueTask<ArraySegment<byte>> PeekAsync(CancellationToken cancellationToken)
+            public override ValueTask<int> ReadAsyncImplementation(ArraySegment<byte> buffer, CancellationToken cancellationToken)
             {
-                return _context.Input.PeekAsync();
-            }
-        }
-
-        private class ForZeroContentLength : MessageBody
-        {
-            public ForZeroContentLength(bool keepAlive)
-                : base(null)
-            {
-                RequestKeepAlive = keepAlive;
-            }
-
-            protected override ValueTask<ArraySegment<byte>> PeekAsync(CancellationToken cancellationToken)
-            {
-                return new ValueTask<ArraySegment<byte>>();
-            }
-
-            protected override void OnConsumedBytes(int count)
-            {
-                if (count > 0)
-                {
-                    throw new InvalidDataException("Consuming non-existent data");
-                }
+                return _context.SocketInput.ReadAsync(buffer.Array, buffer.Offset, buffer.Array == null ? 8192 : buffer.Count);
             }
         }
 
@@ -343,65 +165,46 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
                 _inputLength = _contentLength;
             }
 
-            protected override ValueTask<ArraySegment<byte>> PeekAsync(CancellationToken cancellationToken)
+            public override ValueTask<int> ReadAsyncImplementation(ArraySegment<byte> buffer, CancellationToken cancellationToken)
             {
-                var limit = (int)Math.Min(_inputLength, int.MaxValue);
+                var input = _context.SocketInput;
+
+                var inputLengthLimit = (int)Math.Min(_inputLength, int.MaxValue);
+                var limit = buffer.Array == null ? inputLengthLimit : Math.Min(buffer.Count, inputLengthLimit);
                 if (limit == 0)
                 {
-                    return new ValueTask<ArraySegment<byte>>();
+                    return new ValueTask<int>(0);
                 }
 
-                var task = _context.Input.PeekAsync();
+                var task = _context.SocketInput.ReadAsync(buffer.Array, buffer.Offset, limit);
 
                 if (task.IsCompleted)
                 {
                     // .GetAwaiter().GetResult() done by ValueTask if needed
-                    var actual = Math.Min(task.Result.Count, limit);
-
-                    if (task.Result.Count == 0)
+                    var actual = task.Result;
+                    _inputLength -= actual;
+                    if (actual == 0)
                     {
-                        _context.RejectRequest(RequestRejectionReason.UnexpectedEndOfRequestContent);
+                        _context.RejectRequest("Unexpected end of request content");
                     }
-
-                    if (task.Result.Count < _inputLength)
-                    {
-                        return task;
-                    }
-                    else
-                    {
-                        var result = task.Result;
-                        var part = new ArraySegment<byte>(result.Array, result.Offset, (int)_inputLength);
-                        return new ValueTask<ArraySegment<byte>>(part);
-                    }
+                    return new ValueTask<int>(actual);
                 }
                 else
                 {
-                    return new ValueTask<ArraySegment<byte>>(PeekAsyncAwaited(task));
+                    return new ValueTask<int>(ReadAsyncAwaited(task.AsTask()));
                 }
             }
 
-            private async Task<ArraySegment<byte>> PeekAsyncAwaited(ValueTask<ArraySegment<byte>> task)
+            private async Task<int> ReadAsyncAwaited(Task<int> task)
             {
-                var segment = await task;
-
-                if (segment.Count == 0)
+                var actual = await task;
+                _inputLength -= actual;
+                if (actual == 0)
                 {
-                    _context.RejectRequest(RequestRejectionReason.UnexpectedEndOfRequestContent);
+                    _context.RejectRequest("Unexpected end of request content");
                 }
 
-                if (segment.Count <= _inputLength)
-                {
-                    return segment;
-                }
-                else
-                {
-                    return new ArraySegment<byte>(segment.Array, segment.Offset, (int)_inputLength);
-                }
-            }
-
-            protected override void OnConsumedBytes(int count)
-            {
-                _inputLength -= count;
+                return actual;
             }
         }
 
@@ -410,42 +213,35 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
         /// </summary>
         private class ForChunkedEncoding : MessageBody
         {
-            // byte consts don't have a data type annotation so we pre-cast it
-            private const byte ByteCR = (byte)'\r';
+            // This causes an InvalidProgramException if made static
+            // https://github.com/dotnet/corefx/issues/8825
+            private Vector<byte> _vectorCRs = new Vector<byte>((byte)'\r');
 
-            private readonly SocketInput _input;
-            private readonly FrameRequestHeaders _requestHeaders;
             private int _inputLength;
-
             private Mode _mode = Mode.Prefix;
+            private FrameRequestHeaders _requestHeaders;
 
             public ForChunkedEncoding(bool keepAlive, FrameRequestHeaders headers, Frame context)
                 : base(context)
             {
                 RequestKeepAlive = keepAlive;
-                _input = _context.Input;
                 _requestHeaders = headers;
             }
 
-            protected override ValueTask<ArraySegment<byte>> PeekAsync(CancellationToken cancellationToken)
+            public override ValueTask<int> ReadAsyncImplementation(ArraySegment<byte> buffer, CancellationToken cancellationToken)
             {
-                return new ValueTask<ArraySegment<byte>>(PeekStateMachineAsync());
+                return new ValueTask<int>(ReadStateMachineAsync(_context.SocketInput, buffer, cancellationToken));
             }
 
-            protected override void OnConsumedBytes(int count)
-            {
-                _inputLength -= count;
-            }
-
-            private async Task<ArraySegment<byte>> PeekStateMachineAsync()
+            private async Task<int> ReadStateMachineAsync(SocketInput input, ArraySegment<byte> buffer, CancellationToken cancellationToken)
             {
                 while (_mode < Mode.Trailer)
                 {
                     while (_mode == Mode.Prefix)
                     {
-                        var fin = _input.CheckFinOrThrow();
+                        var fin = input.RemoteIntakeFin;
 
-                        ParseChunkedPrefix();
+                        ParseChunkedPrefix(input);
 
                         if (_mode != Mode.Prefix)
                         {
@@ -453,17 +249,17 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
                         }
                         else if (fin)
                         {
-                            _context.RejectRequest(RequestRejectionReason.ChunkedRequestIncomplete);
+                            ThrowChunkedRequestIncomplete();
                         }
 
-                        await _input;
+                        await input;
                     }
 
                     while (_mode == Mode.Extension)
                     {
-                        var fin = _input.CheckFinOrThrow();
+                        var fin = input.RemoteIntakeFin;
 
-                        ParseExtension();
+                        ParseExtension(input);
 
                         if (_mode != Mode.Extension)
                         {
@@ -471,21 +267,21 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
                         }
                         else if (fin)
                         {
-                            _context.RejectRequest(RequestRejectionReason.ChunkedRequestIncomplete);
+                            ThrowChunkedRequestIncomplete();
                         }
 
-                        await _input;
+                        await input;
                     }
 
                     while (_mode == Mode.Data)
                     {
-                        var fin = _input.CheckFinOrThrow();
+                        var fin = input.RemoteIntakeFin;
 
-                        var segment = PeekChunkedData();
+                        int actual = ReadChunkedData(input, buffer.Array, buffer.Offset, buffer.Count);
 
-                        if (segment.Count != 0)
+                        if (actual != 0)
                         {
-                            return segment;
+                            return actual;
                         }
                         else if (_mode != Mode.Data)
                         {
@@ -493,17 +289,17 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
                         }
                         else if (fin)
                         {
-                            _context.RejectRequest(RequestRejectionReason.ChunkedRequestIncomplete);
+                            ThrowChunkedRequestIncomplete();
                         }
 
-                        await _input;
+                        await input;
                     }
 
                     while (_mode == Mode.Suffix)
                     {
-                        var fin = _input.CheckFinOrThrow();
+                        var fin = input.RemoteIntakeFin;
 
-                        ParseChunkedSuffix();
+                        ParseChunkedSuffix(input);
 
                         if (_mode != Mode.Suffix)
                         {
@@ -511,19 +307,19 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
                         }
                         else if (fin)
                         {
-                            _context.RejectRequest(RequestRejectionReason.ChunkedRequestIncomplete);
+                            ThrowChunkedRequestIncomplete();
                         }
 
-                        await _input;
+                        await input;
                     }
                 }
 
                 // Chunks finished, parse trailers
                 while (_mode == Mode.Trailer)
                 {
-                    var fin = _input.CheckFinOrThrow();
+                    var fin = input.RemoteIntakeFin;
 
-                    ParseChunkedTrailer();
+                    ParseChunkedTrailer(input);
 
                     if (_mode != Mode.Trailer)
                     {
@@ -531,40 +327,40 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
                     }
                     else if (fin)
                     {
-                        _context.RejectRequest(RequestRejectionReason.ChunkedRequestIncomplete);
+                        ThrowChunkedRequestIncomplete();
                     }
 
-                    await _input;
+                    await input;
                 }
 
                 if (_mode == Mode.TrailerHeaders)
                 {
-                    while (!_context.TakeMessageHeaders(_input, _requestHeaders))
+                    while (!_context.TakeMessageHeaders(input, _requestHeaders))
                     {
-                        if (_input.CheckFinOrThrow())
+                        if (input.RemoteIntakeFin)
                         {
-                            if (_context.TakeMessageHeaders(_input, _requestHeaders))
+                            if (_context.TakeMessageHeaders(input, _requestHeaders))
                             {
                                 break;
                             }
                             else
                             {
-                                _context.RejectRequest(RequestRejectionReason.ChunkedRequestIncomplete);
+                                ThrowChunkedRequestIncomplete();
                             }
                         }
 
-                        await _input;
+                        await input;
                     }
 
                     _mode = Mode.Complete;
                 }
 
-                return default(ArraySegment<byte>);
+                return 0;
             }
 
-            private void ParseChunkedPrefix()
+            private void ParseChunkedPrefix(SocketInput input)
             {
-                var scan = _input.ConsumingStart();
+                var scan = input.ConsumingStart();
                 var consumed = scan;
                 try
                 {
@@ -618,13 +414,13 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
                 }
                 finally
                 {
-                    _input.ConsumingComplete(consumed, scan);
+                    input.ConsumingComplete(consumed, scan);
                 }
             }
 
-            private void ParseExtension()
+            private void ParseExtension(SocketInput input)
             {
-                var scan = _input.ConsumingStart();
+                var scan = input.ConsumingStart();
                 var consumed = scan;
                 try
                 {
@@ -632,7 +428,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
                     // Just drain the data
                     do
                     {
-                        if (scan.Seek(ByteCR) == -1)
+                        if (scan.Seek(ref _vectorCRs) == -1)
                         {
                             // End marker not found yet
                             consumed = scan;
@@ -662,37 +458,36 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
                 }
                 finally
                 {
-                    _input.ConsumingComplete(consumed, scan);
+                    input.ConsumingComplete(consumed, scan);
                 }
             }
 
-            private ArraySegment<byte> PeekChunkedData()
+            private int ReadChunkedData(SocketInput input, byte[] buffer, int offset, int count)
             {
+                var scan = input.ConsumingStart();
+                int actual;
+                try
+                {
+                    var limit = buffer == null ? _inputLength : Math.Min(count, _inputLength);
+                    scan = scan.CopyTo(buffer, offset, limit, out actual);
+                    _inputLength -= actual;
+                }
+                finally
+                {
+                    input.ConsumingComplete(scan, scan);
+                }
+
                 if (_inputLength == 0)
                 {
                     _mode = Mode.Suffix;
-                    return default(ArraySegment<byte>);
                 }
 
-                var scan = _input.ConsumingStart();
-                var segment = scan.PeekArraySegment();
-                int actual = Math.Min(segment.Count, _inputLength);
-                // Nothing is consumed yet. ConsumedBytes(int) will move the iterator.
-                _input.ConsumingComplete(scan, scan);
-
-                if (actual == segment.Count)
-                {
-                    return segment;
-                }
-                else
-                {
-                    return new ArraySegment<byte>(segment.Array, segment.Offset, actual);
-                }
+                return actual;
             }
 
-            private void ParseChunkedSuffix()
+            private void ParseChunkedSuffix(SocketInput input)
             {
-                var scan = _input.ConsumingStart();
+                var scan = input.ConsumingStart();
                 var consumed = scan;
                 try
                 {
@@ -709,18 +504,18 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
                     }
                     else
                     {
-                        _context.RejectRequest(RequestRejectionReason.BadChunkSuffix);
+                        _context.RejectRequest("Bad chunk suffix");
                     }
                 }
                 finally
                 {
-                    _input.ConsumingComplete(consumed, scan);
+                    input.ConsumingComplete(consumed, scan);
                 }
             }
 
-            private void ParseChunkedTrailer()
+            private void ParseChunkedTrailer(SocketInput input)
             {
-                var scan = _input.ConsumingStart();
+                var scan = input.ConsumingStart();
                 var consumed = scan;
                 try
                 {
@@ -743,7 +538,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
                 }
                 finally
                 {
-                    _input.ConsumingComplete(consumed, scan);
+                    input.ConsumingComplete(consumed, scan);
                 }
             }
 
@@ -765,8 +560,13 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
                     }
                 }
 
-                _context.RejectRequest(RequestRejectionReason.BadChunkSizeData);
+                _context.RejectRequest("Bad chunk size data");
                 return -1; // can't happen, but compiler complains
+            }
+
+            private void ThrowChunkedRequestIncomplete()
+            {
+                _context.RejectRequest("Chunked request incomplete");
             }
 
             private enum Mode

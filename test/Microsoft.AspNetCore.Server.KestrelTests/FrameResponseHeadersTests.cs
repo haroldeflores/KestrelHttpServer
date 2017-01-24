@@ -3,17 +3,11 @@
 
 using System;
 using System.Collections.Generic;
-using System.Globalization;
-using System.Net;
-using System.Text;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Server.Kestrel;
-using Microsoft.AspNetCore.Server.Kestrel.Internal;
 using Microsoft.AspNetCore.Server.Kestrel.Internal.Http;
-using Microsoft.AspNetCore.Server.Kestrel.Internal.Infrastructure;
 using Microsoft.Extensions.Primitives;
 using Xunit;
-using Microsoft.Net.Http.Headers;
 
 namespace Microsoft.AspNetCore.Server.KestrelTests
 {
@@ -24,16 +18,12 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
         {
             var serverOptions = new KestrelServerOptions();
 
-            var serviceContext = new ServiceContext
+            var connectionContext = new ConnectionContext
             {
                 DateHeaderValueManager = new DateHeaderValueManager(),
-                ServerOptions = serverOptions
+                ServerAddress = ServerAddress.FromUrl("http://localhost:5000"),
+                ServerOptions = serverOptions,
             };
-            var listenerContext = new ListenerContext(serviceContext)
-            {
-                ListenOptions = new ListenOptions(new IPEndPoint(IPAddress.Loopback, 5000))
-            };
-            var connectionContext = new ConnectionContext(listenerContext);
 
             var frame = new Frame<object>(application: null, context: connectionContext);
 
@@ -83,29 +73,24 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
         {
             var responseHeaders = new FrameResponseHeaders();
 
-            Assert.Throws<InvalidOperationException>(() =>
-            {
+            Assert.Throws<InvalidOperationException>(() => {
                 ((IHeaderDictionary)responseHeaders)[key] = value;
             });
 
-            Assert.Throws<InvalidOperationException>(() =>
-            {
+            Assert.Throws<InvalidOperationException>(() => {
                 ((IHeaderDictionary)responseHeaders)[key] = new StringValues(new[] { "valid", value });
             });
 
-            Assert.Throws<InvalidOperationException>(() =>
-            {
+            Assert.Throws<InvalidOperationException>(() => {
                 ((IDictionary<string, StringValues>)responseHeaders)[key] = value;
             });
 
-            Assert.Throws<InvalidOperationException>(() =>
-            {
+            Assert.Throws<InvalidOperationException>(() => {
                 var kvp = new KeyValuePair<string, StringValues>(key, value);
                 ((ICollection<KeyValuePair<string, StringValues>>)responseHeaders).Add(kvp);
             });
 
-            Assert.Throws<InvalidOperationException>(() =>
-            {
+            Assert.Throws<InvalidOperationException>(() => {
                 var kvp = new KeyValuePair<string, StringValues>(key, value);
                 ((IDictionary<string, StringValues>)responseHeaders).Add(key, value);
             });
@@ -152,121 +137,5 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
 
             Assert.Throws<InvalidOperationException>(() => dictionary.Clear());
         }
-
-        [Theory]
-        [MemberData(nameof(BadContentLengths))]
-        public void ThrowsWhenAddingContentLengthWithNonNumericValue(string contentLength)
-        {
-            var headers = new FrameResponseHeaders();
-            var dictionary = (IDictionary<string, StringValues>)headers;
-
-            var exception = Assert.Throws<InvalidOperationException>(() => dictionary.Add("Content-Length", new[] { contentLength }));
-            Assert.Equal($"Invalid Content-Length: \"{contentLength}\". Value must be a positive integral number.", exception.Message);
-        }
-
-        [Theory]
-        [MemberData(nameof(BadContentLengths))]
-        public void ThrowsWhenSettingContentLengthToNonNumericValue(string contentLength)
-        {
-            var headers = new FrameResponseHeaders();
-            var dictionary = (IDictionary<string, StringValues>)headers;
-
-            var exception = Assert.Throws<InvalidOperationException>(() => ((IHeaderDictionary)headers)["Content-Length"] = contentLength);
-            Assert.Equal($"Invalid Content-Length: \"{contentLength}\". Value must be a positive integral number.", exception.Message);
-        }
-
-        [Theory]
-        [MemberData(nameof(BadContentLengths))]
-        public void ThrowsWhenAssigningHeaderContentLengthToNonNumericValue(string contentLength)
-        {
-            var headers = new FrameResponseHeaders();
-
-            var exception = Assert.Throws<InvalidOperationException>(() => headers.HeaderContentLength = contentLength);
-            Assert.Equal($"Invalid Content-Length: \"{contentLength}\". Value must be a positive integral number.", exception.Message);
-        }
-
-        [Theory]
-        [MemberData(nameof(GoodContentLengths))]
-        public void ContentLengthValueCanBeReadAsLongAfterAddingHeader(string contentLength)
-        {
-            var headers = new FrameResponseHeaders();
-            var dictionary = (IDictionary<string, StringValues>)headers;
-            dictionary.Add("Content-Length", contentLength);
-
-            Assert.Equal(ParseLong(contentLength), headers.ContentLength);
-        }
-
-        [Theory]
-        [MemberData(nameof(GoodContentLengths))]
-        public void ContentLengthValueCanBeReadAsLongAfterSettingHeader(string contentLength)
-        {
-            var headers = new FrameResponseHeaders();
-            var dictionary = (IDictionary<string, StringValues>)headers;
-            dictionary["Content-Length"] = contentLength;
-
-            Assert.Equal(ParseLong(contentLength), headers.ContentLength);
-        }
-
-        [Theory]
-        [MemberData(nameof(GoodContentLengths))]
-        public void ContentLengthValueCanBeReadAsLongAfterAssigningHeader(string contentLength)
-        {
-            var headers = new FrameResponseHeaders();
-            headers.HeaderContentLength = contentLength;
-
-            Assert.Equal(ParseLong(contentLength), headers.ContentLength);
-        }
-
-        [Fact]
-        public void ContentLengthValueClearedWhenHeaderIsRemoved()
-        {
-            var headers = new FrameResponseHeaders();
-            headers.HeaderContentLength = "42";
-            var dictionary = (IDictionary<string, StringValues>)headers;
-
-            dictionary.Remove("Content-Length");
-
-            Assert.Equal(null, headers.ContentLength);
-        }
-
-        [Fact]
-        public void ContentLengthValueClearedWhenHeadersCleared()
-        {
-            var headers = new FrameResponseHeaders();
-            headers.HeaderContentLength = "42";
-            var dictionary = (IDictionary<string, StringValues>)headers;
-
-            dictionary.Clear();
-
-            Assert.Equal(null, headers.ContentLength);
-        }
-
-        private static long ParseLong(string value)
-        {
-            return long.Parse(value, NumberStyles.AllowLeadingWhite | NumberStyles.AllowTrailingWhite, CultureInfo.InvariantCulture);
-        }
-
-        public static TheoryData<string> GoodContentLengths => new TheoryData<string>
-        {
-            "0",
-            "00",
-            "042",
-            "42",
-            long.MaxValue.ToString(CultureInfo.InvariantCulture)
-        };
-
-        public static TheoryData<string> BadContentLengths => new TheoryData<string>
-        {
-            "",
-            " ",
-            " 42",
-            "42 ",
-            "bad",
-            "!",
-            "!42",
-            "42!",
-            "42,000",
-            "42.000",
-        };
     }
 }

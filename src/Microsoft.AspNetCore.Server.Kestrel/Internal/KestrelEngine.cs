@@ -3,17 +3,13 @@
 
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Threading.Tasks;
-using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Server.Kestrel.Internal.Http;
-using Microsoft.AspNetCore.Server.Kestrel.Internal.Infrastructure;
 using Microsoft.AspNetCore.Server.Kestrel.Internal.Networking;
-using Microsoft.Extensions.Logging;
 
 namespace Microsoft.AspNetCore.Server.Kestrel.Internal
 {
-    public class KestrelEngine : IDisposable
+    public class KestrelEngine : ServiceContext, IDisposable
     {
         public KestrelEngine(ServiceContext context)
             : this(new Libuv(), context)
@@ -21,20 +17,14 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal
 
         // For testing
         internal KestrelEngine(Libuv uv, ServiceContext context)
+           : base(context)
         {
             Libuv = uv;
-            ServiceContext = context;
             Threads = new List<KestrelThread>();
         }
 
         public Libuv Libuv { get; private set; }
-        public ServiceContext ServiceContext { get; set; }
         public List<KestrelThread> Threads { get; private set; }
-
-        public IApplicationLifetime AppLifetime => ServiceContext.AppLifetime;
-        public IKestrelTrace Log => ServiceContext.Log;
-        public IThreadPool ThreadPool => ServiceContext.ThreadPool;
-        public KestrelServerOptions ServerOptions => ServiceContext.ServerOptions;
 
         public void Start(int count)
         {
@@ -51,43 +41,56 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal
 
         public void Dispose()
         {
-            Task.WaitAll(Threads.Select(thread => thread.StopAsync(TimeSpan.FromSeconds(2.5))).ToArray());
-
+            foreach (var thread in Threads)
+            {
+                thread.Stop(TimeSpan.FromSeconds(2.5));
+            }
             Threads.Clear();
-#if DEBUG
-            GC.Collect();
-            GC.WaitForPendingFinalizers();
-            GC.Collect();
-#endif
         }
 
-        public IDisposable CreateServer(ListenOptions listenOptions)
+        public IDisposable CreateServer(ServerAddress address)
         {
             var listeners = new List<IAsyncDisposable>();
 
+            var usingPipes = address.IsUnixPipe;
+
             try
             {
-                if (Threads.Count == 1)
-                {
-                    var listener = new Listener(ServiceContext);
-                    listeners.Add(listener);
-                    listener.StartAsync(listenOptions, Threads[0]).Wait();
-                }
-                else
-                {
-                    var pipeName = (Libuv.IsWindows ? @"\\.\pipe\kestrel_" : "/tmp/kestrel_") + Guid.NewGuid().ToString("n");
-                    var pipeMessage = Guid.NewGuid().ToByteArray();
+                var pipeName = (Libuv.IsWindows ? @"\\.\pipe\kestrel_" : "/tmp/kestrel_") + Guid.NewGuid().ToString("n");
+                var pipeMessage = Guid.NewGuid().ToByteArray();
 
-                    var listenerPrimary = new ListenerPrimary(ServiceContext);
-                    listeners.Add(listenerPrimary);
-                    listenerPrimary.StartAsync(pipeName, pipeMessage, listenOptions, Threads[0]).Wait();
+                var single = Threads.Count == 1;
+                var first = true;
 
-                    foreach (var thread in Threads.Skip(1))
+                foreach (var thread in Threads)
+                {
+                    if (single)
                     {
-                        var listenerSecondary = new ListenerSecondary(ServiceContext);
-                        listeners.Add(listenerSecondary);
-                        listenerSecondary.StartAsync(pipeName, pipeMessage, listenOptions, thread).Wait();
+                        var listener = usingPipes ?
+                            (Listener) new PipeListener(this) :
+                            new TcpListener(this);
+                        listeners.Add(listener);
+                        listener.StartAsync(address, thread).Wait();
                     }
+                    else if (first)
+                    {
+                        var listener = usingPipes
+                            ? (ListenerPrimary) new PipeListenerPrimary(this)
+                            : new TcpListenerPrimary(this);
+
+                        listeners.Add(listener);
+                        listener.StartAsync(pipeName, pipeMessage, address, thread).Wait();
+                    }
+                    else
+                    {
+                        var listener = usingPipes
+                            ? (ListenerSecondary) new PipeListenerSecondary(this)
+                            : new TcpListenerSecondary(this);
+                        listeners.Add(listener);
+                        listener.StartAsync(pipeName, pipeMessage, address, thread).Wait();
+                    }
+
+                    first = false;
                 }
 
                 return new Disposable(() =>
@@ -98,17 +101,23 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal
             catch
             {
                 DisposeListeners(listeners);
+
                 throw;
             }
         }
 
         private void DisposeListeners(List<IAsyncDisposable> listeners)
         {
-            var disposeTasks = listeners.Select(listener => listener.DisposeAsync()).ToArray();
+            var disposeTasks = new List<Task>();
 
-            if (!Task.WaitAll(disposeTasks, TimeSpan.FromSeconds(2.5)))
+            foreach (var listener in listeners)
             {
-                Log.LogError(0, null, "Disposing listeners failed");
+                 disposeTasks.Add(listener.DisposeAsync());
+            }
+
+            if (!Task.WhenAll(disposeTasks).Wait(ServerOptions.ShutdownTimeout))
+            {
+                Log.NotAllConnectionsClosedGracefully();
             }
         }
     }

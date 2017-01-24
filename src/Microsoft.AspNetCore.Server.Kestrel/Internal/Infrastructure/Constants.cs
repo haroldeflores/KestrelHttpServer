@@ -1,12 +1,11 @@
 // Copyright (c) .NET Foundation. All rights reserved.
 // Licensed under the Apache License, Version 2.0. See License.txt in the project root for license information.
 
-using System.Net;
 using System.Runtime.InteropServices;
 
 namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Infrastructure
 {
-    internal static class Constants
+    internal class Constants
     {
         public const int ListenBacklog = 128;
 
@@ -15,24 +14,15 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Infrastructure
         public static readonly int? EADDRINUSE = GetEADDRINUSE();
 
         /// <summary>
-        /// The IPEndPoint Kestrel will bind to if nothing else is specified.
-        /// </summary>
-        public static readonly IPEndPoint DefaultIPEndPoint = new IPEndPoint(IPAddress.Loopback, 5000);
-
-        /// <summary>
         /// Prefix of host name used to specify Unix sockets in the configuration.
         /// </summary>
         public const string UnixPipeHostPrefix = "unix:/";
 
         /// <summary>
-        /// Prefix of host name used to specify pipe file descriptor in the configuration.
+        /// DateTime format string for RFC1123. See  https://msdn.microsoft.com/en-us/library/az4se3k1(v=vs.110).aspx#RFC1123
+        /// for info on the format.
         /// </summary>
-        public const string PipeDescriptorPrefix = "pipefd:";
-
-        /// <summary>
-        /// Prefix of host name used to specify socket descriptor in the configuration.
-        /// </summary>
-        public const string SocketDescriptorPrefix = "sockfd:";
+        public const string RFC1123DateFormat = "r";
 
         public const string ServerName = "Kestrel";
 
@@ -40,7 +30,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Infrastructure
         {
             if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
             {
-                return -4077;
+               return -4077;
             }
             else if (RuntimeInformation.IsOSPlatform(OSPlatform.Linux))
             {
@@ -57,7 +47,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Infrastructure
         {
             if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
             {
-                return -4091;
+               return -4091;
             }
             else if (RuntimeInformation.IsOSPlatform(OSPlatform.Linux))
             {

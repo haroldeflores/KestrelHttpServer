@@ -4,28 +4,30 @@
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using System.Net;
 using System.Text;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Http;
-using Microsoft.AspNetCore.Server.Kestrel;
-using Microsoft.AspNetCore.Server.KestrelTests.TestHelpers;
-using Microsoft.AspNetCore.Testing;
-using Microsoft.Extensions.Internal;
 using Xunit;
 
 namespace Microsoft.AspNetCore.Server.KestrelTests
 {
     public class ChunkedRequestTests
     {
-        public static TheoryData<ListenOptions> ConnectionAdapterData => new TheoryData<ListenOptions>
+        public static TheoryData<TestServiceContext> ConnectionFilterData
         {
-            new ListenOptions(new IPEndPoint(IPAddress.Loopback, 0)),
-            new ListenOptions(new IPEndPoint(IPAddress.Loopback, 0))
+            get
             {
-                ConnectionAdapters = { new PassThroughConnectionAdapter() }
+                return new TheoryData<TestServiceContext>
+                {
+                    {
+                        new TestServiceContext()
+                    },
+                    {
+                        new TestServiceContext(new PassThroughConnectionFilter())
+                    }
+                };
             }
-        };
+        }
 
         private async Task App(HttpContext httpContext)
         {
@@ -56,27 +58,23 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
         }
 
         [Theory]
-        [MemberData(nameof(ConnectionAdapterData))]
-        public async Task Http10TransferEncoding(ListenOptions listenOptions)
+        [MemberData(nameof(ConnectionFilterData))]
+        public async Task Http10TransferEncoding(TestServiceContext testContext)
         {
-            var testContext = new TestServiceContext();
-
-            using (var server = new TestServer(App, testContext, listenOptions))
+            using (var server = new TestServer(App, testContext))
             {
                 using (var connection = server.CreateConnection())
                 {
-                    await connection.Send(
+                    await connection.SendEnd(
                         "POST / HTTP/1.0",
                         "Transfer-Encoding: chunked",
                         "",
                         "5", "Hello",
                         "6", " World",
                         "0",
-                         "",
                          "");
                     await connection.ReceiveEnd(
                         "HTTP/1.1 200 OK",
-                        "Connection: close",
                         $"Date: {testContext.DateHeaderValue}",
                         "",
                         "Hello World");
@@ -85,16 +83,14 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
         }
 
         [Theory]
-        [MemberData(nameof(ConnectionAdapterData))]
-        public async Task Http10KeepAliveTransferEncoding(ListenOptions listenOptions)
+        [MemberData(nameof(ConnectionFilterData))]
+        public async Task Http10KeepAliveTransferEncoding(TestServiceContext testContext)
         {
-            var testContext = new TestServiceContext();
-
-            using (var server = new TestServer(AppChunked, testContext, listenOptions))
+            using (var server = new TestServer(AppChunked, testContext))
             {
                 using (var connection = server.CreateConnection())
                 {
-                    await connection.Send(
+                    await connection.SendEnd(
                         "POST / HTTP/1.0",
                         "Transfer-Encoding: chunked",
                         "Connection: keep-alive",
@@ -104,7 +100,6 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
                         "0",
                          "",
                         "POST / HTTP/1.0",
-                        "Content-Length: 7",
                         "",
                         "Goodbye");
                     await connection.Receive(
@@ -116,7 +111,6 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
                         "Hello World");
                     await connection.ReceiveEnd(
                         "HTTP/1.1 200 OK",
-                        "Connection: close",
                         $"Date: {testContext.DateHeaderValue}",
                         "Content-Length: 7",
                         "",
@@ -126,11 +120,9 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
         }
 
         [Theory]
-        [MemberData(nameof(ConnectionAdapterData))]
-        public async Task RequestBodyIsConsumedAutomaticallyIfAppDoesntConsumeItFully(ListenOptions listenOptions)
+        [MemberData(nameof(ConnectionFilterData))]
+        public async Task RequestBodyIsConsumedAutomaticallyIfAppDoesntConsumeItFully(TestServiceContext testContext)
         {
-            var testContext = new TestServiceContext();
-
             using (var server = new TestServer(async httpContext =>
             {
                 var response = httpContext.Response;
@@ -141,11 +133,11 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
                 response.Headers["Content-Length"] = new[] { "11" };
 
                 await response.Body.WriteAsync(Encoding.ASCII.GetBytes("Hello World"), 0, 11);
-            }, testContext, listenOptions))
+            }, testContext))
             {
                 using (var connection = server.CreateConnection())
                 {
-                    await connection.Send(
+                    await connection.SendEnd(
                         "POST / HTTP/1.1",
                         "Content-Length: 5",
                         "",
@@ -178,10 +170,9 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
         }
 
         [Theory]
-        [MemberData(nameof(ConnectionAdapterData))]
-        public async Task TrailingHeadersAreParsed(ListenOptions listenOptions)
+        [MemberData(nameof(ConnectionFilterData))]
+        public async Task TrailingHeadersAreParsed(TestServiceContext testContext)
         {
-            var testContext = new TestServiceContext();
             var requestCount = 10;
             var requestsReceived = 0;
 
@@ -213,7 +204,7 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
                 response.Headers["Content-Length"] = new[] { "11" };
 
                 await response.Body.WriteAsync(Encoding.ASCII.GetBytes("Hello World"), 0, 11);
-            }, testContext, listenOptions))
+            }, testContext))
             {
                 var response = string.Join("\r\n", new string[] {
                     "HTTP/1.1 200 OK",
@@ -257,102 +248,17 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
 
                 using (var connection = server.CreateConnection())
                 {
-                    await connection.Send(fullRequest);
+                    await connection.SendEnd(fullRequest);
+
                     await connection.ReceiveEnd(expectedFullResponse);
                 }
             }
         }
 
         [Theory]
-        [MemberData(nameof(ConnectionAdapterData))]
-        public async Task TrailingHeadersCountTowardsHeadersTotalSizeLimit(ListenOptions listenOptions)
+        [MemberData(nameof(ConnectionFilterData))]
+        public async Task ExtensionsAreIgnored(TestServiceContext testContext)
         {
-            const string transferEncodingHeaderLine = "Transfer-Encoding: chunked";
-            const string headerLine = "Header: value";
-            const string trailingHeaderLine = "Trailing-Header: trailing-value";
-
-            var testContext = new TestServiceContext();
-            testContext.ServerOptions.Limits.MaxRequestHeadersTotalSize =
-                transferEncodingHeaderLine.Length + 2 +
-                headerLine.Length + 2 +
-                trailingHeaderLine.Length + 1;
-
-            using (var server = new TestServer(async context =>
-            {
-                var buffer = new byte[128];
-                while (await context.Request.Body.ReadAsync(buffer, 0, buffer.Length) != 0) ; // read to end
-            }, testContext, listenOptions))
-            {
-                using (var connection = server.CreateConnection())
-                {
-                    await connection.SendAll(
-                        "POST / HTTP/1.1",
-                        $"{transferEncodingHeaderLine}",
-                        $"{headerLine}",
-                        "",
-                        "2",
-                        "42",
-                        "0",
-                        $"{trailingHeaderLine}",
-                        "",
-                        "");
-                    await connection.ReceiveForcedEnd(
-                        "HTTP/1.1 431 Request Header Fields Too Large",
-                        "Connection: close",
-                        $"Date: {testContext.DateHeaderValue}",
-                        "Content-Length: 0",
-                        "",
-                        "");
-                }
-            }
-        }
-
-        [Theory]
-        [MemberData(nameof(ConnectionAdapterData))]
-        public async Task TrailingHeadersCountTowardsHeaderCountLimit(ListenOptions listenOptions)
-        {
-            const string transferEncodingHeaderLine = "Transfer-Encoding: chunked";
-            const string headerLine = "Header: value";
-            const string trailingHeaderLine = "Trailing-Header: trailing-value";
-
-            var testContext = new TestServiceContext();
-            testContext.ServerOptions.Limits.MaxRequestHeaderCount = 2;
-
-            using (var server = new TestServer(async context =>
-            {
-                var buffer = new byte[128];
-                while (await context.Request.Body.ReadAsync(buffer, 0, buffer.Length) != 0) ; // read to end
-            }, testContext, listenOptions))
-            {
-                using (var connection = server.CreateConnection())
-                {
-                    await connection.SendAll(
-                        "POST / HTTP/1.1",
-                        $"{transferEncodingHeaderLine}",
-                        $"{headerLine}",
-                        "",
-                        "2",
-                        "42",
-                        "0",
-                        $"{trailingHeaderLine}",
-                        "",
-                        "");
-                    await connection.ReceiveForcedEnd(
-                        "HTTP/1.1 431 Request Header Fields Too Large",
-                        "Connection: close",
-                        $"Date: {testContext.DateHeaderValue}",
-                        "Content-Length: 0",
-                        "",
-                        "");
-                }
-            }
-        }
-
-        [Theory]
-        [MemberData(nameof(ConnectionAdapterData))]
-        public async Task ExtensionsAreIgnored(ListenOptions listenOptions)
-        {
-            var testContext = new TestServiceContext();
             var requestCount = 10;
             var requestsReceived = 0;
 
@@ -384,7 +290,7 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
                 response.Headers["Content-Length"] = new[] { "11" };
 
                 await response.Body.WriteAsync(Encoding.ASCII.GetBytes("Hello World"), 0, 11);
-            }, testContext, listenOptions))
+            }, testContext))
             {
                 var response = string.Join("\r\n", new string[] {
                     "HTTP/1.1 200 OK",
@@ -428,17 +334,17 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
 
                 using (var connection = server.CreateConnection())
                 {
-                    await connection.Send(fullRequest);
+                    await connection.SendEnd(fullRequest);
+
                     await connection.ReceiveEnd(expectedFullResponse);
                 }
             }
         }
 
         [Theory]
-        [MemberData(nameof(ConnectionAdapterData))]
-        public async Task InvalidLengthResultsIn400(ListenOptions listenOptions)
+        [MemberData(nameof(ConnectionFilterData))]
+        public async Task InvalidLengthResultsIn400(TestServiceContext testContext)
         {
-            var testContext = new TestServiceContext();
             using (var server = new TestServer(async httpContext =>
             {
                 var response = httpContext.Response;
@@ -454,7 +360,7 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
                 response.Headers["Content-Length"] = new[] { "11" };
 
                 await response.Body.WriteAsync(Encoding.ASCII.GetBytes("Hello World"), 0, 11);
-            }, testContext, listenOptions))
+            }, testContext))
             {
                 using (var connection = server.CreateConnection())
                 {
@@ -478,10 +384,9 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
         }
 
         [Theory]
-        [MemberData(nameof(ConnectionAdapterData))]
-        public async Task InvalidSizedDataResultsIn400(ListenOptions listenOptions)
+        [MemberData(nameof(ConnectionFilterData))]
+        public async Task InvalidSizedDataResultsIn400(TestServiceContext testContext)
         {
-            var testContext = new TestServiceContext();
             using (var server = new TestServer(async httpContext =>
             {
                 var response = httpContext.Response;
@@ -497,7 +402,7 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
                 response.Headers["Content-Length"] = new[] { "11" };
 
                 await response.Body.WriteAsync(Encoding.ASCII.GetBytes("Hello World"), 0, 11);
-            }, testContext, listenOptions))
+            }, testContext))
             {
                 using (var connection = server.CreateConnection())
                 {
@@ -513,107 +418,6 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
                         "Connection: close",
                         "");
                     await connection.ReceiveForcedEnd(
-                        $"Date: {testContext.DateHeaderValue}",
-                        "Content-Length: 0",
-                        "",
-                        "");
-                }
-            }
-        }
-
-
-        [Theory]
-        [MemberData(nameof(ConnectionAdapterData))]
-        public async Task ChunkedNotFinalTransferCodingResultsIn400(ListenOptions listenOptions)
-        {
-            var testContext = new TestServiceContext();
-            using (var server = new TestServer(httpContext =>
-            {
-                return TaskCache.CompletedTask;
-            }, testContext, listenOptions))
-            {
-                using (var connection = server.CreateConnection())
-                {
-                    await connection.SendAll(
-                        "POST / HTTP/1.1",
-                        "Transfer-Encoding: not-chunked",
-                        "",
-                        "C",
-                        "hello, world",
-                        "0",
-                        "",
-                        "");
-
-                    await connection.ReceiveForcedEnd(
-                        "HTTP/1.1 400 Bad Request",
-                        "Connection: close",
-                        $"Date: {testContext.DateHeaderValue}",
-                        "Content-Length: 0",
-                        "",
-                        "");
-                }
-
-                // Content-Length should not affect this
-                using (var connection = server.CreateConnection())
-                {
-                    await connection.SendAll(
-                        "POST / HTTP/1.1",
-                        "Transfer-Encoding: not-chunked",
-                        "Content-Length: 22",
-                        "",
-                        "C",
-                        "hello, world",
-                        "0",
-                        "",
-                        "");
-
-                    await connection.ReceiveForcedEnd(
-                        "HTTP/1.1 400 Bad Request",
-                        "Connection: close",
-                        $"Date: {testContext.DateHeaderValue}",
-                        "Content-Length: 0",
-                        "",
-                        "");
-                }
-
-                using (var connection = server.CreateConnection())
-                {
-                    await connection.SendAll(
-                        "POST / HTTP/1.1",
-                        "Transfer-Encoding: chunked, not-chunked",
-                        "",
-                        "C",
-                        "hello, world",
-                        "0",
-                        "",
-                        "");
-
-                    await connection.ReceiveForcedEnd(
-                        "HTTP/1.1 400 Bad Request",
-                        "Connection: close",
-                        $"Date: {testContext.DateHeaderValue}",
-                        "Content-Length: 0",
-                        "",
-                        "");
-                }
-
-                // Content-Length should not affect this
-                using (var connection = server.CreateConnection())
-                {
-                    await connection.SendAll(
-                        "POST / HTTP/1.1",
-                        "Transfer-Encoding: chunked, not-chunked",
-                        "Content-Length: 22",
-                        "",
-                        "C",
-                        "hello, world",
-                        "0",
-                        "",
-                        "");
-
-                    await connection.ReceiveForcedEnd(
-                        "HTTP/1.1 400 Bad Request",
-                        "Connection: close",
                         $"Date: {testContext.DateHeaderValue}",
                         "Content-Length: 0",
                         "",

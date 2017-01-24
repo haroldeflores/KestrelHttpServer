@@ -3,9 +3,7 @@
 
 using System;
 using System.Collections.Generic;
-using System.IO;
 using System.Linq;
-using System.Net;
 using System.Reflection;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Hosting.Server;
@@ -58,22 +56,15 @@ namespace Microsoft.AspNetCore.Server.Kestrel
 
         public void Start<TContext>(IHttpApplication<TContext> application)
         {
+            if (_disposables != null)
+            {
+                // The server has already started and/or has not been cleaned up yet
+                throw new InvalidOperationException("Server has already started.");
+            }
+            _disposables = new Stack<IDisposable>();
+
             try
             {
-                if (!BitConverter.IsLittleEndian)
-                {
-                    throw new PlatformNotSupportedException("Kestrel does not support big-endian architectures.");
-                }
-
-                ValidateOptions();
-
-                if (_disposables != null)
-                {
-                    // The server has already started and/or has not been cleaned up yet
-                    throw new InvalidOperationException("Server has already started.");
-                }
-                _disposables = new Stack<IDisposable>();
-
                 var dateHeaderValueManager = new DateHeaderValueManager();
                 var trace = new KestrelTrace(_logger);
                 var engine = new KestrelEngine(new ServiceContext
@@ -105,95 +96,94 @@ namespace Microsoft.AspNetCore.Server.Kestrel
                 {
                     _logger.LogWarning("Unable to determine ECONNRESET value on this platform.");
                 }
-
                 if (!Constants.EADDRINUSE.HasValue)
                 {
                     _logger.LogWarning("Unable to determine EADDRINUSE value on this platform.");
                 }
 
                 engine.Start(threadCount);
+                var atLeastOneListener = false;
 
-                var listenOptions = Options.ListenOptions;
-                var hasListenOptions = listenOptions.Any();
-                var hasServerAddresses = _serverAddresses.Addresses.Any();
-
-                if (hasListenOptions && hasServerAddresses)
+                foreach (var address in _serverAddresses.Addresses.ToArray())
                 {
-                    var joined = string.Join(", ", _serverAddresses.Addresses);
-                    _logger.LogWarning($"Overriding address(es) '{joined}'. Binding to endpoints defined in {nameof(WebHostBuilderKestrelExtensions.UseKestrel)}() instead.");
+                    var parsedAddress = ServerAddress.FromUrl(address);
+                    atLeastOneListener = true;
 
-                    _serverAddresses.Addresses.Clear();
-                }
-                else if (!hasListenOptions && !hasServerAddresses)
-                {
-                    _logger.LogDebug($"No listening endpoints were configured. Binding to {Constants.DefaultIPEndPoint} by default.");
-                    listenOptions.Add(new ListenOptions(Constants.DefaultIPEndPoint));
-                }
-                else if (!hasListenOptions)
-                {
-                    // If no endpoints are configured directly using KestrelServerOptions, use those configured via the IServerAddressesFeature.
-                    var copiedAddresses = _serverAddresses.Addresses.ToArray();
-                    _serverAddresses.Addresses.Clear();
-
-                    foreach (var address in copiedAddresses)
+                    if (!parsedAddress.Host.Equals("localhost", StringComparison.OrdinalIgnoreCase))
                     {
-                        var parsedAddress = ServerAddress.FromUrl(address);
-
-                        if (parsedAddress.IsUnixPipe)
+                        _disposables.Push(engine.CreateServer(
+                            parsedAddress));
+                    }
+                    else
+                    {
+                        if (parsedAddress.Port == 0)
                         {
-                            listenOptions.Add(new ListenOptions(parsedAddress.UnixPipePath)
-                            {
-                                Scheme = parsedAddress.Scheme,
-                                PathBase = parsedAddress.PathBase
-                            });
+                            throw new InvalidOperationException("Dynamic port binding is not supported when binding to localhost. You must either bind to 127.0.0.1:0 or [::1]:0, or both.");
                         }
-                        else
-                        {
-                            if (string.Equals(parsedAddress.Host, "localhost", StringComparison.OrdinalIgnoreCase))
-                            {
-                                // "localhost" for both IPv4 and IPv6 can't be represented as an IPEndPoint.
-                                StartLocalhost(engine, parsedAddress);
 
-                                // If StartLocalhost doesn't throw, there is at least one listener.
-                                // The port cannot change for "localhost".
-                                _serverAddresses.Addresses.Add(parsedAddress.ToString());
+                        var ipv4Address = parsedAddress.WithHost("127.0.0.1");
+                        var exceptions = new List<UvException>();
+
+                        try
+                        {
+                            _disposables.Push(engine.CreateServer(ipv4Address));
+                        }
+                        catch (AggregateException ex)
+                        {
+                            var uvException = ex.InnerException as UvException;
+
+                            if (uvException != null && uvException.StatusCode != Constants.EADDRINUSE)
+                            {
+                                _logger.LogWarning(0, ex, $"Unable to bind to {parsedAddress.ToString()} on the IPv4 loopback interface.");
+                                exceptions.Add(uvException);
                             }
                             else
                             {
-                                // These endPoints will be added later to _serverAddresses.Addresses
-                                listenOptions.Add(new ListenOptions(CreateIPEndPoint(parsedAddress))
-                                {
-                                    Scheme = parsedAddress.Scheme,
-                                    PathBase = parsedAddress.PathBase
-                                });
+                                throw;
                             }
                         }
-                    }
-                }
 
-                foreach (var endPoint in listenOptions)
-                {
-                    try
-                    {
-                        _disposables.Push(engine.CreateServer(endPoint));
-                    }
-                    catch (AggregateException ex)
-                    {
-                        if ((ex.InnerException as UvException)?.StatusCode == Constants.EADDRINUSE)
+                        var ipv6Address = parsedAddress.WithHost("[::1]");
+
+                        try
                         {
-                            throw new IOException($"Failed to bind to address {endPoint}: address already in use.", ex);
+                            _disposables.Push(engine.CreateServer(ipv6Address));
+                        }
+                        catch (AggregateException ex)
+                        {
+                            var uvException = ex.InnerException as UvException;
+
+                            if (uvException != null && uvException.StatusCode != Constants.EADDRINUSE)
+                            {
+                                _logger.LogWarning(0, ex, $"Unable to bind to {parsedAddress.ToString()} on the IPv6 loopback interface.");
+                                exceptions.Add(uvException);
+                            }
+                            else
+                            {
+                                throw;
+                            }
                         }
 
-                        throw;
+                        if (exceptions.Count == 2)
+                        {
+                            var ex = new AggregateException(exceptions);
+                            _logger.LogError(0, ex, $"Unable to bind to {parsedAddress.ToString()} on any loopback interface.");
+                            throw ex;
+                        }
                     }
 
                     // If requested port was "0", replace with assigned dynamic port.
-                    _serverAddresses.Addresses.Add(endPoint.ToString());
+                    _serverAddresses.Addresses.Remove(address);
+                    _serverAddresses.Addresses.Add(parsedAddress.ToString());
+                }
+
+                if (!atLeastOneListener)
+                {
+                    throw new InvalidOperationException("No recognized listening addresses were configured.");
                 }
             }
-            catch (Exception ex)
+            catch
             {
-                _logger.LogCritical(0, ex, "Unable to start Kestrel.");
                 Dispose();
                 throw;
             }
@@ -209,95 +199,6 @@ namespace Microsoft.AspNetCore.Server.Kestrel
                 }
                 _disposables = null;
             }
-        }
-
-        private void ValidateOptions()
-        {
-            if (Options.Limits.MaxRequestBufferSize.HasValue &&
-                Options.Limits.MaxRequestBufferSize < Options.Limits.MaxRequestLineSize)
-            {
-                throw new InvalidOperationException(
-                    $"Maximum request buffer size ({Options.Limits.MaxRequestBufferSize.Value}) must be greater than or equal to maximum request line size ({Options.Limits.MaxRequestLineSize}).");
-            }
-        }
-
-        private void StartLocalhost(KestrelEngine engine, ServerAddress parsedAddress)
-        {
-            if (parsedAddress.Port == 0)
-            {
-                throw new InvalidOperationException("Dynamic port binding is not supported when binding to localhost. You must either bind to 127.0.0.1:0 or [::1]:0, or both.");
-            }
-
-            var exceptions = new List<Exception>();
-
-            try
-            {
-                var ipv4ListenOptions = new ListenOptions(new IPEndPoint(IPAddress.Loopback, parsedAddress.Port))
-                {
-                    Scheme = parsedAddress.Scheme,
-                    PathBase = parsedAddress.PathBase
-                };
-
-                _disposables.Push(engine.CreateServer(ipv4ListenOptions));
-            }
-            catch (AggregateException ex) when (ex.InnerException is UvException)
-            {
-                var uvEx = (UvException)ex.InnerException;
-                if (uvEx.StatusCode == Constants.EADDRINUSE)
-                {
-                    throw new IOException($"Failed to bind to address {parsedAddress} on the IPv4 loopback interface: port already in use.", ex);
-                }
-                else
-                {
-                    _logger.LogWarning(0, $"Unable to bind to {parsedAddress} on the IPv4 loopback interface: ({uvEx.Message})");
-                    exceptions.Add(uvEx);
-                }
-            }
-
-            try
-            {
-                var ipv6ListenOptions = new ListenOptions(new IPEndPoint(IPAddress.IPv6Loopback, parsedAddress.Port))
-                {
-                    Scheme = parsedAddress.Scheme,
-                    PathBase = parsedAddress.PathBase
-                };
-
-                _disposables.Push(engine.CreateServer(ipv6ListenOptions));
-            }
-            catch (AggregateException ex) when (ex.InnerException is UvException)
-            {
-                var uvEx = (UvException)ex.InnerException;
-                if (uvEx.StatusCode == Constants.EADDRINUSE)
-                {
-                    throw new IOException($"Failed to bind to address {parsedAddress} on the IPv6 loopback interface: port already in use.", ex);
-                }
-                else
-                {
-                    _logger.LogWarning(0, $"Unable to bind to {parsedAddress} on the IPv6 loopback interface: ({uvEx.Message})");
-                    exceptions.Add(uvEx);
-                }
-            }
-
-            if (exceptions.Count == 2)
-            {
-                throw new IOException($"Failed to bind to address {parsedAddress}.", new AggregateException(exceptions));
-            }
-        }
-
-        /// <summary>
-        /// Returns an <see cref="IPEndPoint"/> for the given host an port.
-        /// If the host parameter isn't "localhost" or an IP address, use IPAddress.Any.
-        /// </summary>
-        internal static IPEndPoint CreateIPEndPoint(ServerAddress address)
-        {
-            IPAddress ip;
-
-            if (!IPAddress.TryParse(address.Host, out ip))
-            {
-                ip = IPAddress.IPv6Any;
-            }
-
-            return new IPEndPoint(ip, address.Port);
         }
     }
 }
