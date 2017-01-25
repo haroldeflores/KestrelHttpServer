@@ -8,6 +8,9 @@ using Microsoft.AspNetCore.Server.Kestrel;
 using Microsoft.AspNetCore.Server.Kestrel.Internal;
 using Microsoft.AspNetCore.Server.Kestrel.Internal.Http;
 using Microsoft.AspNetCore.Server.Kestrel.Internal.Infrastructure;
+using Microsoft.AspNetCore.Server.KestrelTests.TestHelpers;
+using Microsoft.AspNetCore.Testing;
+using Microsoft.Extensions.Internal;
 
 namespace Microsoft.AspNetCore.Server.KestrelTests
 {
@@ -19,14 +22,23 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
         {
             var trace = new KestrelTrace(new TestKestrelTrace());
             var ltp = new LoggingThreadPool(trace);
-            var context = new Frame<object>(null, new ConnectionContext() { ServerAddress = new ServerAddress() })
+            var serviceContext = new ServiceContext
             {
                 DateHeaderValueManager = new DateHeaderValueManager(),
-                ServerAddress = ServerAddress.FromUrl("http://localhost:5000"),
-                ConnectionControl = this,
-                FrameControl = this
+                ServerOptions = new KestrelServerOptions()
             };
+            var listenerContext = new ListenerContext(serviceContext)
+            {
+                ServerAddress = ServerAddress.FromUrl("http://localhost:5000")
+            };
+            var connectionContext = new ConnectionContext(listenerContext)
+            {
+                ConnectionControl = this
+            };
+            var context = new Frame<object>(null, connectionContext);
             FrameContext = context;
+            FrameContext.FrameControl = this;
+            FrameContext.ConnectionContext.ListenerContext.ServiceContext.Log = trace;
 
             _memoryPool = new MemoryPool();
             FrameContext.SocketInput = new SocketInput(_memoryPool, ltp);
@@ -40,7 +52,7 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
             FrameContext.SocketInput.IncomingData(data, 0, data.Length);
             if (fin)
             {
-                FrameContext.SocketInput.RemoteIntakeFin = true;
+                FrameContext.SocketInput.IncomingFin();
             }
         }
 
@@ -56,14 +68,27 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
         {
         }
 
+        public void End(ProduceEndType endType)
+        {
+        }
+
+        public void SetTimeout(long milliseconds, TimeoutAction timeoutAction)
+        {
+        }
+
+        public void ResetTimeout(long milliseconds, TimeoutAction timeoutAction)
+        {
+        }
+
+        public void CancelTimeout()
+        {
+        }
+
         public void Abort()
         {
         }
 
         public void Write(ArraySegment<byte> data, Action<Exception, object> callback, object state)
-        {
-        }
-        public void End(ProduceEndType endType)
         {
         }
 
@@ -77,7 +102,7 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
 
         Task IFrameControl.WriteAsync(ArraySegment<byte> data, CancellationToken cancellationToken)
         {
-            return TaskUtilities.CompletedTask;
+            return TaskCache.CompletedTask;
         }
 
         void IFrameControl.Flush()
@@ -86,7 +111,7 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
 
         Task IFrameControl.FlushAsync(CancellationToken cancellationToken)
         {
-            return TaskUtilities.CompletedTask;
+            return TaskCache.CompletedTask;
         }
 
         public void Dispose()
