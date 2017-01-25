@@ -3,7 +3,6 @@
 
 using System;
 using System.Diagnostics;
-using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Server.Kestrel.Filter;
@@ -30,18 +29,20 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
         private static long _lastConnectionId = DateTime.UtcNow.Ticks;
 
         private readonly UvStreamHandle _socket;
-        private readonly Frame _frame;
+        private Frame _frame;
         private ConnectionFilterContext _filterContext;
         private LibuvStream _libuvStream;
         private FilteredStreamAdapter _filteredStreamAdapter;
         private Task _readInputTask;
 
-        private TaskCompletionSource<object> _socketClosedTcs = new TaskCompletionSource<object>();
-        private BufferSizeControl _bufferSizeControl;
+        private readonly SocketInput _rawSocketInput;
+        private readonly SocketOutput _rawSocketOutput;
 
-        private long _lastTimestamp;
-        private long _timeoutTimestamp = long.MaxValue;
-        private TimeoutAction _timeoutAction;
+        private readonly object _stateLock = new object();
+        private ConnectionState _connectionState;
+        private TaskCompletionSource<object> _socketClosedTcs;
+
+        private BufferSizeControl _bufferSizeControl;
 
         public Connection(ListenerContext context, UvStreamHandle socket) : base(context)
         {
@@ -51,36 +52,19 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
 
             ConnectionId = GenerateConnectionId(Interlocked.Increment(ref _lastConnectionId));
 
-            if (ServerOptions.Limits.MaxRequestBufferSize.HasValue)
+            if (ServerOptions.MaxRequestBufferSize.HasValue)
             {
-                _bufferSizeControl = new BufferSizeControl(ServerOptions.Limits.MaxRequestBufferSize.Value, this, Thread);
+                _bufferSizeControl = new BufferSizeControl(ServerOptions.MaxRequestBufferSize.Value, this, Thread);
             }
 
-            SocketInput = new SocketInput(Thread.Memory, ThreadPool, _bufferSizeControl);
-            SocketOutput = new SocketOutput(Thread, _socket, this, ConnectionId, Log, ThreadPool);
-
-            var tcpHandle = _socket as UvTcpHandle;
-            if (tcpHandle != null)
-            {
-                RemoteEndPoint = tcpHandle.GetPeerIPEndPoint();
-                LocalEndPoint = tcpHandle.GetSockIPEndPoint();
-            }
-
-            _frame = FrameFactory(this);
-            _lastTimestamp = Thread.Loop.Now();
+            _rawSocketInput = new SocketInput(Memory, ThreadPool, _bufferSizeControl);
+            _rawSocketOutput = new SocketOutput(Thread, _socket, Memory, this, ConnectionId, Log, ThreadPool, WriteReqPool);
         }
 
         // Internal for testing
         internal Connection()
         {
         }
-
-        public KestrelServerOptions ServerOptions => ListenerContext.ServiceContext.ServerOptions;
-        private Func<ConnectionContext, Frame> FrameFactory => ListenerContext.ServiceContext.FrameFactory;
-        private IKestrelTrace Log => ListenerContext.ServiceContext.Log;
-        private IThreadPool ThreadPool => ListenerContext.ServiceContext.ThreadPool;
-        private ServerAddress ServerAddress => ListenerContext.ServerAddress;
-        private KestrelThread Thread => ListenerContext.Thread;
 
         public void Start()
         {
@@ -89,13 +73,35 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
             // Start socket prior to applying the ConnectionFilter
             _socket.ReadStart(_allocCallback, _readCallback, this);
 
+            var tcpHandle = _socket as UvTcpHandle;
+            if (tcpHandle != null)
+            {
+                RemoteEndPoint = tcpHandle.GetPeerIPEndPoint();
+                LocalEndPoint = tcpHandle.GetSockIPEndPoint();
+            }
+
+            // Don't initialize _frame until SocketInput and SocketOutput are set to their final values.
             if (ServerOptions.ConnectionFilter == null)
             {
-                _frame.Start();
+                lock (_stateLock)
+                {
+                    if (_connectionState != ConnectionState.CreatingFrame)
+                    {
+                        throw new InvalidOperationException("Invalid connection state: " + _connectionState);
+                    }
+
+                    _connectionState = ConnectionState.Open;
+
+                    SocketInput = _rawSocketInput;
+                    SocketOutput = _rawSocketOutput;
+
+                    _frame = CreateFrame();
+                    _frame.Start();
+                }
             }
             else
             {
-                _libuvStream = new LibuvStream(SocketInput, SocketOutput);
+                _libuvStream = new LibuvStream(_rawSocketInput, _rawSocketOutput);
 
                 _filterContext = new ConnectionFilterContext
                 {
@@ -135,76 +141,113 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
 
         public Task StopAsync()
         {
-            _frame.StopAsync();
-            _frame.SocketInput.CompleteAwaiting();
+            lock (_stateLock)
+            {
+                switch (_connectionState)
+                {
+                    case ConnectionState.SocketClosed:
+                        return TaskUtilities.CompletedTask;
+                    case ConnectionState.CreatingFrame:
+                        _connectionState = ConnectionState.ToDisconnect;
+                        break;
+                    case ConnectionState.Open:
+                        _frame.Stop();
+                        SocketInput.CompleteAwaiting();
+                        break;
+                }
 
-            return _socketClosedTcs.Task;
+                _socketClosedTcs = new TaskCompletionSource<object>();
+                return _socketClosedTcs.Task;
+            }
         }
 
-        public virtual void Abort(Exception error = null)
+        public virtual void Abort()
         {
             // Frame.Abort calls user code while this method is always
             // called from a libuv thread.
             ThreadPool.Run(() =>
             {
-                _frame.Abort(error);
+                var connection = this;
+
+                lock (connection._stateLock)
+                {
+                    if (connection._connectionState == ConnectionState.CreatingFrame)
+                    {
+                        connection._connectionState = ConnectionState.ToDisconnect;
+                    }
+                    else
+                    {
+                        connection._frame?.Abort();
+                    }
+                }
             });
         }
 
         // Called on Libuv thread
         public virtual void OnSocketClosed()
         {
-            _frame.FrameStartedTask.ContinueWith((task, state) =>
+            if (_filteredStreamAdapter != null)
             {
-                var connection = (Connection)state;
-
-                if (_filteredStreamAdapter != null)
+                _filteredStreamAdapter.Abort();
+                _rawSocketInput.IncomingFin();
+                _readInputTask.ContinueWith((task, state) =>
                 {
-                    Task.WhenAll(_readInputTask, _frame.StopAsync()).ContinueWith((task2, state2) =>
-                    {
-                        var connection2 = (Connection)state2;
-                        connection2._filterContext.Connection.Dispose();
-                        connection2._filteredStreamAdapter.Dispose();
-                    }, connection);
-                }
-            }, this);
-
-            SocketInput.Dispose();
-            _socketClosedTcs.TrySetResult(null);
-        }
-
-        // Called on Libuv thread
-        public void Tick(long timestamp)
-        {
-            if (timestamp > PlatformApis.VolatileRead(ref _timeoutTimestamp))
+                    ((Connection)state)._filterContext.Connection.Dispose();
+                    ((Connection)state)._filteredStreamAdapter.Dispose();
+                    ((Connection)state)._rawSocketInput.Dispose();
+                }, this);
+            }
+            else
             {
-                ConnectionControl.CancelTimeout();
-
-                if (_timeoutAction == TimeoutAction.SendTimeoutResponse)
-                {
-                    _frame.SetBadRequestState(RequestRejectionReason.RequestTimeout);
-                }
-                
-                StopAsync();
+                _rawSocketInput.Dispose();
             }
 
-            Interlocked.Exchange(ref _lastTimestamp, timestamp);
+            lock (_stateLock)
+            {
+                _connectionState = ConnectionState.SocketClosed;
+
+                if (_socketClosedTcs != null)
+                {
+                    // This is always waited on synchronously, so it's safe to
+                    // call on the libuv thread.
+                    _socketClosedTcs.TrySetResult(null);
+                }
+            }
         }
 
         private void ApplyConnectionFilter()
         {
-            if (_filterContext.Connection != _libuvStream)
+            lock (_stateLock)
             {
-                _filteredStreamAdapter = new FilteredStreamAdapter(ConnectionId, _filterContext.Connection, Thread.Memory, Log, ThreadPool, _bufferSizeControl);
+                if (_connectionState == ConnectionState.CreatingFrame)
+                {
+                    _connectionState = ConnectionState.Open;
 
-                _frame.SocketInput = _filteredStreamAdapter.SocketInput;
-                _frame.SocketOutput = _filteredStreamAdapter.SocketOutput;
+                    if (_filterContext.Connection != _libuvStream)
+                    {
+                        _filteredStreamAdapter = new FilteredStreamAdapter(ConnectionId, _filterContext.Connection, Memory, Log, ThreadPool, _bufferSizeControl);
 
-                _readInputTask = _filteredStreamAdapter.ReadInputAsync();
+                        SocketInput = _filteredStreamAdapter.SocketInput;
+                        SocketOutput = _filteredStreamAdapter.SocketOutput;
+
+                        _readInputTask = _filteredStreamAdapter.ReadInputAsync();
+                    }
+                    else
+                    {
+                        SocketInput = _rawSocketInput;
+                        SocketOutput = _rawSocketOutput;
+                    }
+
+                    PrepareRequest = _filterContext.PrepareRequest;
+
+                    _frame = CreateFrame();
+                    _frame.Start();
+                }
+                else
+                {
+                    ConnectionControl.End(ProduceEndType.SocketDisconnect);
+                }
             }
-
-            _frame.PrepareRequest = _filterContext.PrepareRequest;
-            _frame.Start();
         }
 
         private static Libuv.uv_buf_t AllocCallback(UvStreamHandle handle, int suggestedSize, object state)
@@ -214,7 +257,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
 
         private Libuv.uv_buf_t OnAlloc(UvStreamHandle handle, int suggestedSize)
         {
-            var result = SocketInput.IncomingStart();
+            var result = _rawSocketInput.IncomingStart();
 
             return handle.Libuv.buf_init(
                 result.DataArrayPtr + result.End,
@@ -234,12 +277,12 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
                 // there is no data to be read right now.
                 // See the note at http://docs.libuv.org/en/v1.x/stream.html#c.uv_read_cb.
                 // We need to clean up whatever was allocated by OnAlloc.
-                SocketInput.IncomingDeferred();
+                _rawSocketInput.IncomingDeferred();
                 return;
             }
 
             var normalRead = status > 0;
-            var normalDone = status == Constants.EOF;
+            var normalDone = status == Constants.ECONNRESET || status == Constants.EOF;
             var errorDone = !(normalDone || normalRead);
             var readCount = normalRead ? status : 0;
 
@@ -250,38 +293,26 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
             else
             {
                 _socket.ReadStop();
-
-                if (normalDone)
-                {
-                    Log.ConnectionReadFin(ConnectionId);
-                }
+                Log.ConnectionReadFin(ConnectionId);
             }
 
-            IOException error = null;
+            Exception error = null;
             if (errorDone)
             {
-                Exception uvError;
-                handle.Libuv.Check(status, out uvError);
-
-                // Log connection resets at a lower (Debug) level.
-                if (status == Constants.ECONNRESET)
-                {
-                    Log.ConnectionReset(ConnectionId);
-                }
-                else
-                {
-                    Log.ConnectionError(ConnectionId, uvError);
-                }
-
-                error = new IOException(uvError.Message, uvError);
+                handle.Libuv.Check(status, out error);
             }
 
-            SocketInput.IncomingComplete(readCount, error);
+            _rawSocketInput.IncomingComplete(readCount, error);
 
             if (errorDone)
             {
-                Abort(error);
+                Abort();
             }
+        }
+
+        private Frame CreateFrame()
+        {
+            return FrameFactory(this);
         }
 
         void IConnectionControl.Pause()
@@ -302,7 +333,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
                 // ReadStart() can throw a UvException in some cases (e.g. socket is no longer connected).
                 // This should be treated the same as OnRead() seeing a "normalDone" condition.
                 Log.ConnectionReadFin(ConnectionId);
-                SocketInput.IncomingComplete(0, null);
+                _rawSocketInput.IncomingComplete(0, null);
             }
         }
 
@@ -311,39 +342,29 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
             switch (endType)
             {
                 case ProduceEndType.ConnectionKeepAlive:
+                    if (_connectionState != ConnectionState.Open)
+                    {
+                        return;
+                    }
+
                     Log.ConnectionKeepAlive(ConnectionId);
                     break;
                 case ProduceEndType.SocketShutdown:
                 case ProduceEndType.SocketDisconnect:
-                    Log.ConnectionDisconnect(ConnectionId);
-                    ((SocketOutput)SocketOutput).End(endType);
-                    break;
+                    lock (_stateLock)
+                    {
+                        if (_connectionState == ConnectionState.Disconnecting ||
+                            _connectionState == ConnectionState.SocketClosed)
+                        {
+                            return;
+                        }
+                        _connectionState = ConnectionState.Disconnecting;
+
+                        Log.ConnectionDisconnect(ConnectionId);
+                        _rawSocketOutput.End(endType);
+                        break;
+                    }
             }
-        }
-
-        void IConnectionControl.SetTimeout(long milliseconds, TimeoutAction timeoutAction)
-        {
-            Debug.Assert(_timeoutTimestamp == long.MaxValue, "Concurrent timeouts are not supported");
-
-            AssignTimeout(milliseconds, timeoutAction);
-        }
-
-        void IConnectionControl.ResetTimeout(long milliseconds, TimeoutAction timeoutAction)
-        {
-            AssignTimeout(milliseconds, timeoutAction);
-        }
-
-        void IConnectionControl.CancelTimeout()
-        {
-            Interlocked.Exchange(ref _timeoutTimestamp, long.MaxValue);
-        }
-
-        private void AssignTimeout(long milliseconds, TimeoutAction timeoutAction)
-        {
-            _timeoutAction = timeoutAction;
-
-            // Add KestrelThread.HeartbeatMilliseconds extra milliseconds since this can be called right before the next heartbeat.
-            Interlocked.Exchange(ref _timeoutTimestamp, _lastTimestamp + milliseconds + KestrelThread.HeartbeatMilliseconds);
         }
 
         private static unsafe string GenerateConnectionId(long id)
@@ -371,6 +392,15 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
 
             // string ctor overload that takes char*
             return new string(charBuffer, 0, 13);
+        }
+
+        private enum ConnectionState
+        {
+            CreatingFrame,
+            ToDisconnect,
+            Open,
+            Disconnecting,
+            SocketClosed
         }
     }
 }

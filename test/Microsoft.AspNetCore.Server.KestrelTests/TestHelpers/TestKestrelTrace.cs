@@ -3,7 +3,7 @@
 
 using Microsoft.AspNetCore.Server.Kestrel.Internal;
 
-namespace Microsoft.AspNetCore.Testing
+namespace Microsoft.AspNetCore.Server.KestrelTests
 {
     public class TestKestrelTrace : KestrelTrace
     {

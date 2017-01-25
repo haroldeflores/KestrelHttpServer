@@ -1,12 +1,11 @@
 // Copyright (c) .NET Foundation. All rights reserved.
 // Licensed under the Apache License, Version 2.0. See License.txt in the project root for license information.
 
+using System;
 using System.Net;
-using System.Runtime.InteropServices;
 
 namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Networking
 {
-    [StructLayout(LayoutKind.Sequential)]
     public struct SockAddr
     {
         // this type represents native memory occupied by sockaddr struct
@@ -20,10 +19,10 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Networking
 
         public SockAddr(long ignored)
         {
-            _field0 = _field1 = _field2 = _field3 = 0;
+            _field3 = _field0 = _field1 = _field2 = _field3 = 0;
         }
 
-        public unsafe IPEndPoint GetIPEndPoint()
+        public IPEndPoint GetIPEndPoint()
         {
             // The bytes are represented in network byte order.
             //
@@ -85,11 +84,14 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Networking
             else
             {
                 // otherwise IPv6
+                var bytes1 = BitConverter.GetBytes(_field1);
+                var bytes2 = BitConverter.GetBytes(_field2);
+
                 var bytes = new byte[16];
-                fixed (byte* b = bytes)
+                for (int i = 0; i < 8; ++i)
                 {
-                    *((long*)b) = _field1;
-                    *((long*)(b + 8)) = _field2;
+                    bytes[i] = bytes1[i];
+                    bytes[i + 8] = bytes2[i];
                 }
 
                 return new IPEndPoint(new IPAddress(bytes), port);

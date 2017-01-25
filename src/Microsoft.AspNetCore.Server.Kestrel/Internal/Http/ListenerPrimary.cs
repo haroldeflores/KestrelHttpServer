@@ -74,10 +74,10 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
             }
 
             var dispatchPipe = new UvPipeHandle(Log);
+            dispatchPipe.Init(Thread.Loop, Thread.QueueCloseHandle, true);
 
             try
             {
-                dispatchPipe.Init(Thread.Loop, Thread.QueueCloseHandle, true);
                 pipe.Accept(dispatchPipe);
 
                 // Ensure client sends "Kestrel" before adding pipe to _dispatchPipes.
@@ -214,7 +214,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
             {
                 try
                 {
-                    dispatchPipe.Libuv.ThrowIfErrored(status);
+                    dispatchPipe.Libuv.Check(status);
 
                     _bytesRead += status;
 

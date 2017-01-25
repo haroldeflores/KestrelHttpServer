@@ -3,6 +3,7 @@
 
 using System;
 using System.Diagnostics;
+using System.IO;
 using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
@@ -21,6 +22,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
         private readonly ManualResetEventSlim _manualResetEvent = new ManualResetEventSlim(false, 0);
 
         private Action _awaitableState;
+        private Exception _awaitableError;
 
         private MemoryPoolBlock _head;
         private MemoryPoolBlock _tail;
@@ -31,8 +33,6 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
         private bool _consuming;
         private bool _disposed;
 
-        private TaskCompletionSource<object> _tcs = new TaskCompletionSource<object>();
-
         public SocketInput(MemoryPool memory, IThreadPool threadPool, IBufferSizeControl bufferSizeControl = null)
         {
             _memory = memory;
@@ -41,39 +41,61 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
             _awaitableState = _awaitableIsNotCompleted;
         }
 
+        public bool RemoteIntakeFin { get; set; }
+
         public bool IsCompleted => ReferenceEquals(_awaitableState, _awaitableIsCompleted);
-
-        private bool ReadingInput => _tcs.Task.Status == TaskStatus.WaitingForActivation;
-
-        public bool CheckFinOrThrow()
-        {
-            CheckConnectionError();
-            return _tcs.Task.Status == TaskStatus.RanToCompletion;
-        }
 
         public MemoryPoolBlock IncomingStart()
         {
+            const int minimumSize = 2048;
+
+            if (_tail != null && minimumSize <= _tail.Data.Offset + _tail.Data.Count - _tail.End)
+            {
+                _pinned = _tail;
+            }
+            else
+            {
+                _pinned = _memory.Lease();
+            }
+
+            return _pinned;
+        }
+
+        public void IncomingData(byte[] buffer, int offset, int count)
+        {
             lock (_sync)
             {
-                const int minimumSize = 2048;
+                // Must call Add() before bytes are available to consumer, to ensure that Length is >= 0
+                _bufferSizeControl?.Add(count);
 
-                if (_tail != null && minimumSize <= _tail.Data.Offset + _tail.Data.Count - _tail.End)
+                if (count > 0)
                 {
-                    _pinned = _tail;
+                    if (_tail == null)
+                    {
+                        _tail = _memory.Lease();
+                    }
+
+                    var iterator = new MemoryPoolIterator(_tail, _tail.End);
+                    iterator.CopyFrom(buffer, offset, count);
+
+                    if (_head == null)
+                    {
+                        _head = _tail;
+                    }
+
+                    _tail = iterator.Block;
                 }
                 else
                 {
-                    _pinned = _memory.Lease();
+                    RemoteIntakeFin = true;
                 }
 
-                return _pinned;
+                Complete();
             }
         }
 
         public void IncomingComplete(int count, Exception error)
         {
-            Action awaitableState;
-
             lock (_sync)
             {
                 // Must call Add() before bytes are available to consumer, to ensure that Length is >= 0
@@ -100,41 +122,46 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
                     _pinned = null;
                 }
 
+                if (count == 0)
+                {
+                    RemoteIntakeFin = true;
+                }
                 if (error != null)
                 {
-                    SetConnectionError(error);
-                }
-                else if (count == 0)
-                {
-                    FinReceived();
+                    _awaitableError = error;
                 }
 
-                awaitableState = Interlocked.Exchange(ref _awaitableState, _awaitableIsCompleted);
+                Complete();
             }
-
-            Complete(awaitableState);
         }
 
         public void IncomingDeferred()
         {
             Debug.Assert(_pinned != null);
 
-            lock (_sync)
+            if (_pinned != null)
             {
-                if (_pinned != null)
+                if (_pinned != _tail)
                 {
-                    if (_pinned != _tail)
-                    {
-                        _memory.Return(_pinned);
-                    }
-
-                    _pinned = null;
+                    _memory.Return(_pinned);
                 }
+
+                _pinned = null;
             }
         }
 
-        private void Complete(Action awaitableState)
+        public void IncomingFin()
         {
+            // Force a FIN
+            IncomingData(null, 0, 0);
+        }
+
+        private void Complete()
+        {
+            var awaitableState = Interlocked.Exchange(
+                ref _awaitableState,
+                _awaitableIsCompleted);
+
             _manualResetEvent.Set();
 
             if (!ReferenceEquals(awaitableState, _awaitableIsCompleted) &&
@@ -146,29 +173,21 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
 
         public MemoryPoolIterator ConsumingStart()
         {
-            MemoryPoolBlock head;
-            bool isAlreadyConsuming;
-
             lock (_sync)
             {
-                isAlreadyConsuming = _consuming;
-                head = _head;
+                if (_consuming)
+                {
+                    throw new InvalidOperationException("Already consuming input.");
+                }
                 _consuming = true;
+                return new MemoryPoolIterator(_head);
             }
-
-            if (isAlreadyConsuming)
-            {
-                throw new InvalidOperationException("Already consuming input.");
-            }
-
-            return new MemoryPoolIterator(head);
         }
 
         public void ConsumingComplete(
             MemoryPoolIterator consumed,
             MemoryPoolIterator examined)
         {
-            bool isConsuming;
             MemoryPoolBlock returnStart = null;
             MemoryPoolBlock returnEnd = null;
 
@@ -186,30 +205,19 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
                         }
 
                         returnStart = _head;
-
-                        var consumedAll = !consumed.IsDefault && consumed.IsEnd;
-                        if (consumedAll && _pinned != _tail)
-                        {
-                            // Everything has been consumed and no data is being written to the
-                            // _tail block, so return all blocks between _head and _tail inclusive.
-                            _head = null;
-                            _tail = null;
-                        }
-                        else
-                        {
-                            returnEnd = consumed.Block;
-                            _head = consumed.Block;
-                            _head.Start = consumed.Index;
-                        }
+                        returnEnd = consumed.Block;
+                        _head = consumed.Block;
+                        _head.Start = consumed.Index;
 
                         // Must call Subtract() after _head has been advanced, to avoid producer starting too early and growing
                         // buffer beyond max length.
                         _bufferSizeControl?.Subtract(lengthConsumed);
                     }
 
-                    // If _head is null, everything has been consumed and examined.
-                    var examinedAll = (!examined.IsDefault && examined.IsEnd) || _head == null;
-                    if (examinedAll && ReadingInput)
+                    if (!examined.IsDefault &&
+                        examined.IsEnd &&
+                        RemoteIntakeFin == false &&
+                        _awaitableError == null)
                     {
                         _manualResetEvent.Reset();
 
@@ -221,34 +229,32 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
                 }
                 else
                 {
-                    // Dispose won't have returned the blocks if we were consuming, so return them now
                     returnStart = _head;
+                    returnEnd = null;
                     _head = null;
                     _tail = null;
                 }
 
-                isConsuming = _consuming;
+                ReturnBlocks(returnStart, returnEnd);
+
+                if (!_consuming)
+                {
+                    throw new InvalidOperationException("No ongoing consuming operation to complete.");
+                }
                 _consuming = false;
-            }
-
-            ReturnBlocks(returnStart, returnEnd);
-
-            if (!isConsuming)
-            {
-                throw new InvalidOperationException("No ongoing consuming operation to complete.");
             }
         }
 
         public void CompleteAwaiting()
         {
-            Complete(Interlocked.Exchange(ref _awaitableState, _awaitableIsCompleted));
+            Complete();
         }
 
         public void AbortAwaiting()
         {
-            SetConnectionError(new TaskCanceledException("The request was aborted"));
+            _awaitableError = new TaskCanceledException("The request was aborted");
 
-            CompleteAwaiting();
+            Complete();
         }
 
         public SocketInput GetAwaiter()
@@ -263,13 +269,17 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
                 continuation,
                 _awaitableIsNotCompleted);
 
-            if (ReferenceEquals(awaitableState, _awaitableIsCompleted))
+            if (ReferenceEquals(awaitableState, _awaitableIsNotCompleted))
+            {
+                return;
+            }
+            else if (ReferenceEquals(awaitableState, _awaitableIsCompleted))
             {
                 _threadPool.Run(continuation);
             }
-            else if (!ReferenceEquals(awaitableState, _awaitableIsNotCompleted))
+            else
             {
-                SetConnectionError(new InvalidOperationException("Concurrent reads are not supported."));
+                _awaitableError = new InvalidOperationException("Concurrent reads are not supported.");
 
                 Interlocked.Exchange(
                     ref _awaitableState,
@@ -293,29 +303,31 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
             {
                 _manualResetEvent.Wait();
             }
-
-            CheckConnectionError();
+            var error = _awaitableError;
+            if (error != null)
+            {
+                if (error is TaskCanceledException || error is InvalidOperationException)
+                {
+                    throw error;
+                }
+                throw new IOException(error.Message, error);
+            }
         }
 
         public void Dispose()
         {
-            AbortAwaiting();
-
-            MemoryPoolBlock block = null;
-
             lock (_sync)
             {
+                AbortAwaiting();
+
                 if (!_consuming)
                 {
-                    block = _head;
+                    ReturnBlocks(_head, null);
                     _head = null;
                     _tail = null;
                 }
-
                 _disposed = true;
             }
-
-            ReturnBlocks(block, null);
         }
 
         private static void ReturnBlocks(MemoryPoolBlock block, MemoryPoolBlock end)
@@ -326,25 +338,6 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
                 block = block.Next;
 
                 returnBlock.Pool.Return(returnBlock);
-            }
-        }
-
-        private void SetConnectionError(Exception error)
-        {
-            _tcs.TrySetException(error);
-        }
-
-        private void FinReceived()
-        {
-            _tcs.TrySetResult(null);
-        }
-
-        private void CheckConnectionError()
-        {
-            var error = _tcs.Task.Exception?.InnerException;
-            if (error != null)
-            {
-                throw error;
             }
         }
     }
