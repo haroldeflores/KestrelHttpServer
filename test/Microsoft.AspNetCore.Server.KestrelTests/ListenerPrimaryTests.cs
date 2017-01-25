@@ -84,10 +84,10 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
                 Assert.Equal("Primary", await HttpClientSlim.GetStringAsync(address.ToString()));
 
                 await listenerSecondary.DisposeAsync();
-                kestrelThreadSecondary.Stop(TimeSpan.FromSeconds(1));
+                await kestrelThreadSecondary.StopAsync(TimeSpan.FromSeconds(1));
 
                 await listenerPrimary.DisposeAsync();
-                kestrelThreadPrimary.Stop(TimeSpan.FromSeconds(1));
+                await kestrelThreadPrimary.StopAsync(TimeSpan.FromSeconds(1));
             }
         }
 
@@ -195,16 +195,17 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
                 Assert.Equal("Primary", await HttpClientSlim.GetStringAsync(address.ToString()));
 
                 await listenerSecondary.DisposeAsync();
-                kestrelThreadSecondary.Stop(TimeSpan.FromSeconds(1));
+                await kestrelThreadSecondary.StopAsync(TimeSpan.FromSeconds(1));
 
                 await listenerPrimary.DisposeAsync();
-                kestrelThreadPrimary.Stop(TimeSpan.FromSeconds(1));
+                await kestrelThreadPrimary.StopAsync(TimeSpan.FromSeconds(1));
             }
 
             Assert.Equal(1, primaryTrace.Logger.TotalErrorsLogged);
             var errorMessage = primaryTrace.Logger.Messages.First(m => m.LogLevel == LogLevel.Error);
             Assert.Equal(Constants.EOF, Assert.IsType<UvException>(errorMessage.Exception).StatusCode);
         }
+
 
         [Fact]
         public async Task PipeConnectionsWithWrongMessageAreLoggedAndIgnored()
@@ -265,10 +266,10 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
                 Assert.Equal("Primary", await HttpClientSlim.GetStringAsync(address.ToString()));
 
                 await listenerSecondary.DisposeAsync();
-                kestrelThreadSecondary.Stop(TimeSpan.FromSeconds(1));
+                await kestrelThreadSecondary.StopAsync(TimeSpan.FromSeconds(1));
 
                 await listenerPrimary.DisposeAsync();
-                kestrelThreadPrimary.Stop(TimeSpan.FromSeconds(1));
+                await kestrelThreadPrimary.StopAsync(TimeSpan.FromSeconds(1));
             }
 
             Assert.Equal(1, primaryTrace.Logger.TotalErrorsLogged);
