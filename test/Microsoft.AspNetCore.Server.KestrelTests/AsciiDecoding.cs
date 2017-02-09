@@ -22,7 +22,7 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
                 var begin = mem.GetIterator();
                 var end = GetIterator(begin, byteRange.Length);
 
-                var s = begin.GetAsciiString(ref end);
+                var s = begin.GetAsciiString(end);
 
                 Assert.Equal(s.Length, byteRange.Length);
 
@@ -58,9 +58,7 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
                         var begin = mem.GetIterator();
                         var end = GetIterator(begin, byteRange.Length);
 
-                        Assert.Throws<BadHttpRequestException>(() => begin.GetAsciiString(ref end));
-
-                        pool.Return(mem);
+                        Assert.Throws<BadHttpRequestException>(() => begin.GetAsciiString(end));
                     }
                 }
             }
@@ -94,7 +92,7 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
                 var begin = mem0.GetIterator();
                 var end = GetIterator(begin, expectedByteRange.Length);
 
-                var s = begin.GetAsciiString(ref end);
+                var s = begin.GetAsciiString(end);
 
                 Assert.Equal(s.Length, expectedByteRange.Length);
 
@@ -135,7 +133,7 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
                 var begin = mem0.GetIterator();
                 var end = GetIterator(begin, expectedByteRange.Length);
 
-                var s = begin.GetAsciiString(ref end);
+                var s = begin.GetAsciiString(end);
 
                 Assert.Equal(expectedByteRange.Length, s.Length);
 
@@ -154,6 +152,9 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
                     block = block.Next;
                     pool.Return(returnBlock);
                 }
+
+                pool.Return(mem0);
+                pool.Return(mem1);
             }
         }
 

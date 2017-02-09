@@ -259,7 +259,18 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
             get { return HasResponseStarted; }
         }
 
-        bool IHttpUpgradeFeature.IsUpgradableRequest => _upgrade;
+        bool IHttpUpgradeFeature.IsUpgradableRequest
+        {
+            get
+            {
+                StringValues values;
+                if (RequestHeaders.TryGetValue("Connection", out values))
+                {
+                    return values.Any(value => value.IndexOf("upgrade", StringComparison.OrdinalIgnoreCase) != -1);
+                }
+                return false;
+            }
+        }
 
         bool IFeatureCollection.IsReadOnly => false;
 
@@ -323,7 +334,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
 
         async Task<Stream> IHttpUpgradeFeature.UpgradeAsync()
         {
-            StatusCode = StatusCodes.Status101SwitchingProtocols;
+            StatusCode = 101;
             ReasonPhrase = "Switching Protocols";
             ResponseHeaders["Connection"] = "Upgrade";
             if (!ResponseHeaders.ContainsKey("Upgrade"))

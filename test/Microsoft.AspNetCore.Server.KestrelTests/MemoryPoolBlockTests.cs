@@ -19,31 +19,35 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
                     block.Array[block.End++] = ch;
                 }
 
+                var vectorMaxValues = new Vector<byte>(byte.MaxValue);
+
                 var iterator = block.GetIterator();
                 foreach (var ch in Enumerable.Range(0, 256).Select(x => (byte)x))
                 {
+                    var vectorCh = new Vector<byte>(ch);
+
                     var hit = iterator;
-                    hit.Seek(ch);
+                    hit.Seek(ref vectorCh);
                     Assert.Equal(ch, iterator.GetLength(hit));
 
                     hit = iterator;
-                    hit.Seek(ch, byte.MaxValue);
+                    hit.Seek(ref vectorCh, ref vectorMaxValues);
                     Assert.Equal(ch, iterator.GetLength(hit));
 
                     hit = iterator;
-                    hit.Seek(byte.MaxValue, ch);
+                    hit.Seek(ref vectorMaxValues, ref vectorCh);
                     Assert.Equal(ch, iterator.GetLength(hit));
 
                     hit = iterator;
-                    hit.Seek(ch, byte.MaxValue, byte.MaxValue);
+                    hit.Seek(ref vectorCh, ref vectorMaxValues, ref vectorMaxValues);
                     Assert.Equal(ch, iterator.GetLength(hit));
 
                     hit = iterator;
-                    hit.Seek(byte.MaxValue, ch, byte.MaxValue);
+                    hit.Seek(ref vectorMaxValues, ref vectorCh, ref vectorMaxValues);
                     Assert.Equal(ch, iterator.GetLength(hit));
 
                     hit = iterator;
-                    hit.Seek(ch, byte.MaxValue, byte.MaxValue);
+                    hit.Seek(ref vectorCh, ref vectorMaxValues, ref vectorMaxValues);
                     Assert.Equal(ch, iterator.GetLength(hit));
                 }
 
@@ -73,31 +77,35 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
                     block3.Array[block3.End++] = ch;
                 }
 
+                var vectorMaxValues = new Vector<byte>(byte.MaxValue);
+
                 var iterator = block1.GetIterator();
                 foreach (var ch in Enumerable.Range(0, 256).Select(x => (byte)x))
                 {
+                    var vectorCh = new Vector<byte>(ch);
+
                     var hit = iterator;
-                    hit.Seek(ch);
+                    hit.Seek(ref vectorCh);
                     Assert.Equal(ch, iterator.GetLength(hit));
 
                     hit = iterator;
-                    hit.Seek(ch, byte.MaxValue);
+                    hit.Seek(ref vectorCh, ref vectorMaxValues);
                     Assert.Equal(ch, iterator.GetLength(hit));
 
                     hit = iterator;
-                    hit.Seek(byte.MaxValue, ch);
+                    hit.Seek(ref vectorMaxValues, ref vectorCh);
                     Assert.Equal(ch, iterator.GetLength(hit));
 
                     hit = iterator;
-                    hit.Seek(ch, byte.MaxValue, byte.MaxValue);
+                    hit.Seek(ref vectorCh, ref vectorMaxValues, ref vectorMaxValues);
                     Assert.Equal(ch, iterator.GetLength(hit));
 
                     hit = iterator;
-                    hit.Seek(byte.MaxValue, ch, byte.MaxValue);
+                    hit.Seek(ref vectorMaxValues, ref vectorCh, ref vectorMaxValues);
                     Assert.Equal(ch, iterator.GetLength(hit));
 
                     hit = iterator;
-                    hit.Seek(byte.MaxValue, byte.MaxValue, ch);
+                    hit.Seek(ref vectorMaxValues, ref vectorMaxValues, ref vectorCh);
                     Assert.Equal(ch, iterator.GetLength(hit));
                 }
 

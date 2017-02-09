@@ -5,7 +5,6 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
-using System.Runtime.CompilerServices;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Primitives;
 
@@ -13,23 +12,10 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
 {
     public abstract class FrameHeaders : IHeaderDictionary
     {
-        protected long? _contentLength;
         protected bool _isReadOnly;
         protected Dictionary<string, StringValues> MaybeUnknown;
-        protected Dictionary<string, StringValues> Unknown => MaybeUnknown ?? (MaybeUnknown = new Dictionary<string, StringValues>(StringComparer.OrdinalIgnoreCase));
 
-        public long? ContentLength
-        {
-            get { return _contentLength; }
-            set
-            {
-                if (value.HasValue && value.Value < 0)
-                {
-                    ThrowInvalidContentLengthException(value.Value);
-                }
-                _contentLength = value;
-            }
-        }
+        protected Dictionary<string, StringValues> Unknown => MaybeUnknown ?? (MaybeUnknown = new Dictionary<string, StringValues>(StringComparer.OrdinalIgnoreCase));
 
         StringValues IHeaderDictionary.this[string key]
         {
@@ -43,7 +29,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
             {
                 if (_isReadOnly)
                 {
-                    ThrowHeadersReadOnlyException();
+                    ThrowReadOnlyException();
                 }
                 SetValueFast(key, value);
             }
@@ -54,12 +40,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
             get
             {
                 // Unlike the IHeaderDictionary version, this getter will throw a KeyNotFoundException.
-                StringValues value;
-                if (!TryGetValueFast(key, out value))
-                {
-                    ThrowKeyNotFoundException();
-                }
-                return value;
+                return GetValueFast(key);
             }
             set
             {
@@ -67,7 +48,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
             }
         }
 
-        protected void ThrowHeadersReadOnlyException()
+        protected void ThrowReadOnlyException()
         {
             throw new InvalidOperationException("Headers are read-only, response has already started.");
         }
@@ -106,7 +87,6 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
             ClearFast();
         }
 
-        [MethodImpl(MethodImplOptions.NoInlining)]
         protected static StringValues AppendValue(StringValues existing, string append)
         {
             return StringValues.Concat(existing, append);
@@ -131,13 +111,16 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
         protected virtual int GetCountFast()
         { throw new NotImplementedException(); }
 
+        protected virtual StringValues GetValueFast(string key)
+        { throw new NotImplementedException(); }
+
         protected virtual bool TryGetValueFast(string key, out StringValues value)
         { throw new NotImplementedException(); }
 
         protected virtual void SetValueFast(string key, StringValues value)
         { throw new NotImplementedException(); }
 
-        protected virtual bool AddValueFast(string key, StringValues value)
+        protected virtual void AddValueFast(string key, StringValues value)
         { throw new NotImplementedException(); }
 
         protected virtual bool RemoveFast(string key)
@@ -146,7 +129,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
         protected virtual void ClearFast()
         { throw new NotImplementedException(); }
 
-        protected virtual bool CopyToFast(KeyValuePair<string, StringValues>[] array, int arrayIndex)
+        protected virtual void CopyToFast(KeyValuePair<string, StringValues>[] array, int arrayIndex)
         { throw new NotImplementedException(); }
 
         protected virtual IEnumerator<KeyValuePair<string, StringValues>> GetEnumeratorFast()
@@ -161,20 +144,16 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
         {
             if (_isReadOnly)
             {
-                ThrowHeadersReadOnlyException();
+                ThrowReadOnlyException();
             }
-
-            if (!AddValueFast(key, value))
-            {
-                ThrowDuplicateKeyException();
-            }
+            AddValueFast(key, value);
         }
 
         void ICollection<KeyValuePair<string, StringValues>>.Clear()
         {
             if (_isReadOnly)
             {
-                ThrowHeadersReadOnlyException();
+                ThrowReadOnlyException();
             }
             ClearFast();
         }
@@ -195,10 +174,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
 
         void ICollection<KeyValuePair<string, StringValues>>.CopyTo(KeyValuePair<string, StringValues>[] array, int arrayIndex)
         {
-            if (!CopyToFast(array, arrayIndex))
-            {
-                ThrowArgumentException();
-            }
+            CopyToFast(array, arrayIndex);
         }
 
         IEnumerator IEnumerable.GetEnumerator()
@@ -224,7 +200,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
         {
             if (_isReadOnly)
             {
-                ThrowHeadersReadOnlyException();
+                ThrowReadOnlyException();
             }
             return RemoveFast(key);
         }
@@ -236,11 +212,9 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
 
         public static void ValidateHeaderCharacters(StringValues headerValues)
         {
-            var count = headerValues.Count;
-            for (var i = 0; i < count; i++)
-
+            foreach (var value in headerValues)
             {
-                ValidateHeaderCharacters(headerValues[i]);
+                ValidateHeaderCharacters(value);
             }
         }
 
@@ -252,186 +226,10 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
                 {
                     if (ch < 0x20 || ch > 0x7E)
                     {
-                        ThrowInvalidHeaderCharacter(ch);
+                        throw new InvalidOperationException(string.Format("Invalid non-ASCII or control character in header: 0x{0:X4}", (ushort)ch));
                     }
                 }
             }
-        }
-
-        public static unsafe ConnectionOptions ParseConnection(StringValues connection)
-        {
-            var connectionOptions = ConnectionOptions.None;
-
-            var connectionCount = connection.Count;
-            for (var i = 0; i < connectionCount; i++)
-            {
-                var value = connection[i];
-                fixed (char* ptr = value)
-                {
-                    var ch = ptr;
-                    var tokenEnd = ch;
-                    var end = ch + value.Length;
-
-                    while (ch < end)
-                    {
-                        while (tokenEnd < end && *tokenEnd != ',')
-                        {
-                            tokenEnd++;
-                        }
-
-                        while (ch < tokenEnd && *ch == ' ')
-                        {
-                            ch++;
-                        }
-
-                        var tokenLength = tokenEnd - ch;
-
-                        if (tokenLength >= 9 && (*ch | 0x20) == 'k')
-                        {
-                            if ((*++ch | 0x20) == 'e' &&
-                                (*++ch | 0x20) == 'e' &&
-                                (*++ch | 0x20) == 'p' &&
-                                *++ch == '-' &&
-                                (*++ch | 0x20) == 'a' &&
-                                (*++ch | 0x20) == 'l' &&
-                                (*++ch | 0x20) == 'i' &&
-                                (*++ch | 0x20) == 'v' &&
-                                (*++ch | 0x20) == 'e')
-                            {
-                                ch++;
-                                while (ch < tokenEnd && *ch == ' ')
-                                {
-                                    ch++;
-                                }
-
-                                if (ch == tokenEnd)
-                                {
-                                    connectionOptions |= ConnectionOptions.KeepAlive;
-                                }
-                            }
-                        }
-                        else if (tokenLength >= 7 && (*ch | 0x20) == 'u')
-                        {
-                            if ((*++ch | 0x20) == 'p' &&
-                                (*++ch | 0x20) == 'g' &&
-                                (*++ch | 0x20) == 'r' &&
-                                (*++ch | 0x20) == 'a' &&
-                                (*++ch | 0x20) == 'd' &&
-                                (*++ch | 0x20) == 'e')
-                            {
-                                ch++;
-                                while (ch < tokenEnd && *ch == ' ')
-                                {
-                                    ch++;
-                                }
-
-                                if (ch == tokenEnd)
-                                {
-                                    connectionOptions |= ConnectionOptions.Upgrade;
-                                }
-                            }
-                        }
-                        else if (tokenLength >= 5 && (*ch | 0x20) == 'c')
-                        {
-                            if ((*++ch | 0x20) == 'l' &&
-                                (*++ch | 0x20) == 'o' &&
-                                (*++ch | 0x20) == 's' &&
-                                (*++ch | 0x20) == 'e')
-                            {
-                                ch++;
-                                while (ch < tokenEnd && *ch == ' ')
-                                {
-                                    ch++;
-                                }
-
-                                if (ch == tokenEnd)
-                                {
-                                    connectionOptions |= ConnectionOptions.Close;
-                                }
-                            }
-                        }
-
-                        tokenEnd++;
-                        ch = tokenEnd;
-                    }
-                }
-            }
-
-            return connectionOptions;
-        }
-
-        public static unsafe TransferCoding GetFinalTransferCoding(StringValues transferEncoding)
-        {
-            var transferEncodingOptions = TransferCoding.None;
-
-            var transferEncodingCount = transferEncoding.Count;
-            for (var i = 0; i < transferEncodingCount; i++)
-            {
-                var value = transferEncoding[i];
-                fixed (char* ptr = value)
-                {
-                    var ch = ptr;
-                    var tokenEnd = ch;
-                    var end = ch + value.Length;
-
-                    while (ch < end)
-                    {
-                        while (tokenEnd < end && *tokenEnd != ',')
-                        {
-                            tokenEnd++;
-                        }
-
-                        while (ch < tokenEnd && *ch == ' ')
-                        {
-                            ch++;
-                        }
-
-                        var tokenLength = tokenEnd - ch;
-
-                        if (tokenLength >= 7 && (*ch | 0x20) == 'c')
-                        {
-                            if ((*++ch | 0x20) == 'h' &&
-                                (*++ch | 0x20) == 'u' &&
-                                (*++ch | 0x20) == 'n' &&
-                                (*++ch | 0x20) == 'k' &&
-                                (*++ch | 0x20) == 'e' &&
-                                (*++ch | 0x20) == 'd')
-                            {
-                                ch++;
-                                while (ch < tokenEnd && *ch == ' ')
-                                {
-                                    ch++;
-                                }
-
-                                if (ch == tokenEnd)
-                                {
-                                    transferEncodingOptions = TransferCoding.Chunked;
-                                }
-                            }
-                        }
-
-                        if (tokenLength > 0 && ch != tokenEnd)
-                        {
-                            transferEncodingOptions = TransferCoding.Other;
-                        }
-
-                        tokenEnd++;
-                        ch = tokenEnd;
-                    }
-                }
-            }
-
-            return transferEncodingOptions;
-        }
-
-        private static void ThrowInvalidContentLengthException(long value)
-        {
-            throw new ArgumentOutOfRangeException($"Invalid Content-Length: \"{value}\". Value must be a positive integral number.");
-        }
-
-        private static void ThrowInvalidHeaderCharacter(char ch)
-        {
-            throw new InvalidOperationException(string.Format("Invalid non-ASCII or control character in header: 0x{0:X4}", (ushort)ch));
         }
     }
 }

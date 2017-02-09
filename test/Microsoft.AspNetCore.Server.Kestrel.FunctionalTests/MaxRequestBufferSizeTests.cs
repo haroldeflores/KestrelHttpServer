@@ -1,7 +1,4 @@
-﻿// Copyright (c) .NET Foundation. All rights reserved.
-// Licensed under the Apache License, Version 2.0. See License.txt in the project root for license information.
-
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -15,7 +12,6 @@ using System.Threading.Tasks;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
-using Microsoft.AspNetCore.Testing;
 using Xunit;
 
 namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
@@ -29,8 +25,8 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
             get
             {
                 var maxRequestBufferSizeValues = new Tuple<long?, bool>[] {
-                    // Smallest buffer that can hold a POST request line to the root.
-                    Tuple.Create((long?)"POST / HTTP/1.1\r\n".Length, true),
+                    // Smallest allowed buffer.  Server should call pause/resume between each read.
+                    Tuple.Create((long?)1, true),
 
                     // Small buffer, but large enough to hold all request headers.
                     Tuple.Create((long?)16 * 1024, true),
@@ -57,12 +53,15 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
                     // Disables all code related to computing and limiting the size of the input buffer.
                     Tuple.Create((long?)null, false)
                 };
+                var sendContentLengthHeaderValues = new[] { true, false };
                 var sslValues = new[] { true, false };
 
                 return from maxRequestBufferSize in maxRequestBufferSizeValues
+                       from sendContentLengthHeader in sendContentLengthHeaderValues
                        from ssl in sslValues
                        select new object[] {
                            maxRequestBufferSize.Item1,
+                           sendContentLengthHeader,
                            ssl,
                            maxRequestBufferSize.Item2
                        };
@@ -71,7 +70,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
 
         [Theory]
         [MemberData("LargeUploadData")]
-        public async Task LargeUpload(long? maxRequestBufferSize, bool ssl, bool expectPause)
+        public async Task LargeUpload(long? maxRequestBufferSize, bool sendContentLengthHeader, bool ssl, bool expectPause)
         {
             // Parameters
             var data = new byte[_dataLength];
@@ -86,13 +85,13 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
             var clientFinishedSendingRequestBody = new ManualResetEvent(false);
             var lastBytesWritten = DateTime.MaxValue;
 
-            using (var host = StartWebHost(maxRequestBufferSize, data, ssl, startReadingRequestBody, clientFinishedSendingRequestBody))
+            using (var host = StartWebHost(maxRequestBufferSize, data, startReadingRequestBody, clientFinishedSendingRequestBody))
             {
-                var port = host.GetPort();
+                var port = host.GetPort(ssl ? "https" : "http");
                 using (var socket = CreateSocket(port))
-                using (var stream = await CreateStreamAsync(socket, ssl, host.GetHost(ssl)))
+                using (var stream = await CreateStreamAsync(socket, ssl, host.GetHost()))
                 {
-                    await WritePostRequestHeaders(stream, data.Length);
+                    await WritePostRequestHeaders(stream, sendContentLengthHeader ? (int?)data.Length : null);
 
                     var bytesWritten = 0;
 
@@ -107,6 +106,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
                         }
 
                         Assert.Equal(data.Length, bytesWritten);
+                        socket.Shutdown(SocketShutdown.Send);
                         clientFinishedSendingRequestBody.Set();
                     };
 
@@ -122,13 +122,13 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
                         // The maximum is harder to determine, since there can be OS-level buffers in both the client
                         // and server, which allow the client to send more than maxRequestBufferSize before getting
                         // paused.  We assume the combined buffers are smaller than the difference between
-                        // data.Length and maxRequestBufferSize.
+                        // data.Length and maxRequestBufferSize.                          
                         var maximumExpectedBytesWritten = data.Length - 1;
 
                         // Block until the send task has gone a while without writing bytes AND
                         // the bytes written exceeds the minimum expected.  This indicates the server buffer
                         // is full.
-                        //
+                        // 
                         // If the send task is paused before the expected number of bytes have been
                         // written, keep waiting since the pause may have been caused by something else
                         // like a slow machine.
@@ -165,28 +165,16 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
             }
         }
 
-        private static IWebHost StartWebHost(long? maxRequestBufferSize, byte[] expectedBody, bool useSsl, ManualResetEvent startReadingRequestBody,
+        private static IWebHost StartWebHost(long? maxRequestBufferSize, byte[] expectedBody, ManualResetEvent startReadingRequestBody,
             ManualResetEvent clientFinishedSendingRequestBody)
         {
             var host = new WebHostBuilder()
                 .UseKestrel(options =>
                 {
-                    options.Listen(new IPEndPoint(IPAddress.Loopback, 0), listenOptions =>
-                    {
-                        if (useSsl)
-                        {
-                            listenOptions.UseHttps(TestResources.TestCertificatePath, "testPassword");
-                        }
-                    });
-
-                    options.Limits.MaxRequestBufferSize = maxRequestBufferSize;
-
-                    if (maxRequestBufferSize.HasValue &&
-                        maxRequestBufferSize.Value < options.Limits.MaxRequestLineSize)
-                    {
-                        options.Limits.MaxRequestLineSize = (int)maxRequestBufferSize;
-                    }
+                    options.MaxRequestBufferSize = maxRequestBufferSize;
+                    options.UseHttps(@"TestResources/testCert.pfx", "testPassword");
                 })
+                .UseUrls("http://127.0.0.1:0/", "https://127.0.0.1:0/")
                 .UseContentRoot(Directory.GetCurrentDirectory())
                 .Configure(app => app.Run(async context =>
                 {
@@ -204,7 +192,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
                     // Verify client didn't send extra bytes
                     if (context.Request.Body.ReadByte() != -1)
                     {
-                        context.Response.StatusCode = StatusCodes.Status500InternalServerError;
+                        context.Response.StatusCode = 500;
                         await context.Response.WriteAsync("Client sent more bytes than expectedBody.Length");
                         return;
                     }
@@ -214,7 +202,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
                     {
                         if (buffer[i] != expectedBody[i])
                         {
-                            context.Response.StatusCode = StatusCodes.Status500InternalServerError;
+                            context.Response.StatusCode = 500;
                             await context.Response.WriteAsync($"Bytes received do not match expectedBody at position {i}");
                             return;
                         }
@@ -242,12 +230,15 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
             return socket;
         }
 
-        private static async Task WritePostRequestHeaders(Stream stream, int contentLength)
+        private static async Task WritePostRequestHeaders(Stream stream, int? contentLength)
         {
             using (var writer = new StreamWriter(stream, Encoding.ASCII, bufferSize: 1024, leaveOpen: true))
             {
                 await writer.WriteAsync("POST / HTTP/1.0\r\n");
-                await writer.WriteAsync($"Content-Length: {contentLength}\r\n");
+                if (contentLength.HasValue)
+                {
+                    await writer.WriteAsync($"Content-Length: {contentLength.Value}\r\n");
+                }
                 await writer.WriteAsync("\r\n");
             }
         }

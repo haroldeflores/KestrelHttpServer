@@ -3,19 +3,15 @@
 
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Net;
-using System.Runtime.CompilerServices;
+using System.Numerics;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Http;
-using Microsoft.AspNetCore.Http.Features;
-using Microsoft.AspNetCore.Server.Kestrel.Adapter;
 using Microsoft.AspNetCore.Server.Kestrel.Internal.Infrastructure;
-using Microsoft.Extensions.Internal;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Primitives;
 
@@ -23,91 +19,60 @@ using Microsoft.Extensions.Primitives;
 
 namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
 {
-    public abstract partial class Frame : IFrameControl
+    public abstract partial class Frame : ConnectionContext, IFrameControl
     {
-        // byte types don't have a data type annotation so we pre-cast them; to avoid in-place casts
-        private const byte ByteCR = (byte)'\r';
-        private const byte ByteLF = (byte)'\n';
-        private const byte ByteColon = (byte)':';
-        private const byte ByteSpace = (byte)' ';
-        private const byte ByteTab = (byte)'\t';
-        private const byte ByteQuestionMark = (byte)'?';
-        private const byte BytePercentage = (byte)'%';
-
         private static readonly ArraySegment<byte> _endChunkedResponseBytes = CreateAsciiByteArraySegment("0\r\n\r\n");
         private static readonly ArraySegment<byte> _continueBytes = CreateAsciiByteArraySegment("HTTP/1.1 100 Continue\r\n\r\n");
+        private static readonly ArraySegment<byte> _emptyData = new ArraySegment<byte>(new byte[0]);
 
         private static readonly byte[] _bytesConnectionClose = Encoding.ASCII.GetBytes("\r\nConnection: close");
         private static readonly byte[] _bytesConnectionKeepAlive = Encoding.ASCII.GetBytes("\r\nConnection: keep-alive");
         private static readonly byte[] _bytesTransferEncodingChunked = Encoding.ASCII.GetBytes("\r\nTransfer-Encoding: chunked");
         private static readonly byte[] _bytesHttpVersion11 = Encoding.ASCII.GetBytes("HTTP/1.1 ");
+        private static readonly byte[] _bytesContentLengthZero = Encoding.ASCII.GetBytes("\r\nContent-Length: 0");
         private static readonly byte[] _bytesEndHeaders = Encoding.ASCII.GetBytes("\r\n\r\n");
         private static readonly byte[] _bytesServer = Encoding.ASCII.GetBytes("\r\nServer: Kestrel");
+
+        private static Vector<byte> _vectorCRs = new Vector<byte>((byte)'\r');
+        private static Vector<byte> _vectorColons = new Vector<byte>((byte)':');
+        private static Vector<byte> _vectorSpaces = new Vector<byte>((byte)' ');
+        private static Vector<byte> _vectorTabs = new Vector<byte>((byte)'\t');
+        private static Vector<byte> _vectorQuestionMarks = new Vector<byte>((byte)'?');
+        private static Vector<byte> _vectorPercentages = new Vector<byte>((byte)'%');
 
         private readonly object _onStartingSync = new Object();
         private readonly object _onCompletedSync = new Object();
 
+        protected bool _requestRejected;
         private Streams _frameStreams;
 
-        protected Stack<KeyValuePair<Func<object, Task>, object>> _onStarting;
-        protected Stack<KeyValuePair<Func<object, Task>, object>> _onCompleted;
+        protected List<KeyValuePair<Func<object, Task>, object>> _onStarting;
 
-        private TaskCompletionSource<object> _frameStartedTcs = new TaskCompletionSource<object>();
+        protected List<KeyValuePair<Func<object, Task>, object>> _onCompleted;
+
         private Task _requestProcessingTask;
         protected volatile bool _requestProcessingStopping; // volatile, see: https://msdn.microsoft.com/en-us/library/x13ttww7.aspx
         protected int _requestAborted;
         private CancellationTokenSource _abortedCts;
         private CancellationToken? _manuallySetRequestAbortToken;
 
-        private RequestProcessingStatus _requestProcessingStatus;
+        protected RequestProcessingStatus _requestProcessingStatus;
         protected bool _keepAlive;
-        protected bool _upgrade;
-        private bool _canHaveBody;
         private bool _autoChunk;
         protected Exception _applicationException;
-        private BadHttpRequestException _requestRejectedException;
 
-        protected HttpVersion _httpVersion;
+        private HttpVersionType _httpVersion;
 
         private readonly string _pathBase;
 
-        private int _remainingRequestHeadersBytesAllowed;
-        private int _requestHeadersParsed;
-
-        protected readonly long _keepAliveMilliseconds;
-        private readonly long _requestHeadersTimeoutMilliseconds;
-
-        protected long _responseBytesWritten;
-
         public Frame(ConnectionContext context)
+            : base(context)
         {
-            ConnectionContext = context;
-            Input = context.Input;
-            Output = context.Output;
-
-            ServerOptions = context.ListenerContext.ServiceContext.ServerOptions;
-
-            _pathBase = context.ListenerContext.ListenOptions.PathBase;
+            _pathBase = context.ServerAddress.PathBase;
 
             FrameControl = this;
-            _keepAliveMilliseconds = (long)ServerOptions.Limits.KeepAliveTimeout.TotalMilliseconds;
-            _requestHeadersTimeoutMilliseconds = (long)ServerOptions.Limits.RequestHeadersTimeout.TotalMilliseconds;
+            Reset();
         }
-
-        public ConnectionContext ConnectionContext { get; }
-        public SocketInput Input { get; set; }
-        public ISocketOutput Output { get; set; }
-        public IEnumerable<IAdaptedConnection> AdaptedConnections { get; set; }
-
-        protected IConnectionControl ConnectionControl => ConnectionContext.ConnectionControl;
-        protected IKestrelTrace Log => ConnectionContext.ListenerContext.ServiceContext.Log;
-
-        private DateHeaderValueManager DateHeaderValueManager => ConnectionContext.ListenerContext.ServiceContext.DateHeaderValueManager;
-        // Hold direct reference to ServerOptions since this is used very often in the request processing path
-        private KestrelServerOptions ServerOptions { get; }
-        private IPEndPoint LocalEndPoint => ConnectionContext.LocalEndPoint;
-        private IPEndPoint RemoteEndPoint => ConnectionContext.RemoteEndPoint;
-        protected string ConnectionId => ConnectionContext.ConnectionId;
 
         public string ConnectionIdFeature { get; set; }
         public IPAddress RemoteIpAddress { get; set; }
@@ -124,52 +89,31 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
         {
             get
             {
-                if (_httpVersion == Http.HttpVersion.Http11)
+                if (_httpVersion == HttpVersionType.Http11)
                 {
                     return "HTTP/1.1";
                 }
-                if (_httpVersion == Http.HttpVersion.Http10)
+                if (_httpVersion == HttpVersionType.Http10)
                 {
                     return "HTTP/1.0";
                 }
 
                 return string.Empty;
             }
-
-            [MethodImpl(MethodImplOptions.AggressiveInlining)]
             set
             {
-                // GetKnownVersion returns versions which ReferenceEquals interned string
-                // As most common path, check for this only in fast-path and inline
-                if (ReferenceEquals(value, "HTTP/1.1"))
+                if (value == "HTTP/1.1")
                 {
-                    _httpVersion = Http.HttpVersion.Http11;
+                    _httpVersion = HttpVersionType.Http11;
                 }
-                else if (ReferenceEquals(value, "HTTP/1.0"))
+                else if (value == "HTTP/1.0")
                 {
-                    _httpVersion = Http.HttpVersion.Http10;
+                    _httpVersion = HttpVersionType.Http10;
                 }
                 else
                 {
-                    HttpVersionSetSlow(value);
+                    _httpVersion = HttpVersionType.Unset;
                 }
-            }
-        }
-
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        private void HttpVersionSetSlow(string value)
-        {
-            if (value == "HTTP/1.1")
-            {
-                _httpVersion = Http.HttpVersion.Http11;
-            }
-            else if (value == "HTTP/1.0")
-            {
-                _httpVersion = Http.HttpVersion.Http10;
-            }
-            else
-            {
-                _httpVersion = Http.HttpVersion.Unset;
             }
         }
 
@@ -187,7 +131,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
             {
                 if (HasResponseStarted)
                 {
-                    ThrowResponseAlreadyStartedException(nameof(StatusCode));
+                    throw new InvalidOperationException("Status code cannot be set, response has already started.");
                 }
 
                 _statusCode = value;
@@ -205,7 +149,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
             {
                 if (HasResponseStarted)
                 {
-                    ThrowResponseAlreadyStartedException(nameof(ReasonPhrase));
+                    throw new InvalidOperationException("Reason phrase cannot be set, response had already started.");
                 }
 
                 _reasonPhrase = value;
@@ -216,8 +160,6 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
         public Stream ResponseBody { get; set; }
 
         public Stream DuplexStream { get; set; }
-
-        public Task FrameStartedTask => _frameStartedTcs.Task;
 
         public CancellationToken RequestAborted
         {
@@ -269,7 +211,10 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
             }
         }
 
-        public bool HasResponseStarted => _requestProcessingStatus == RequestProcessingStatus.ResponseStarted;
+        public bool HasResponseStarted
+        {
+            get { return _requestProcessingStatus == RequestProcessingStatus.ResponseStarted; }
+        }
 
         protected FrameRequestHeaders FrameRequestHeaders { get; private set; }
 
@@ -345,8 +290,8 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
             PathBase = null;
             Path = null;
             QueryString = null;
-            _httpVersion = Http.HttpVersion.Unset;
-            StatusCode = StatusCodes.Status200OK;
+            _httpVersion = HttpVersionType.Unset;
+            StatusCode = 200;
             ReasonPhrase = null;
 
             RemoteIpAddress = RemoteEndPoint?.Address;
@@ -356,28 +301,10 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
             LocalPort = LocalEndPoint?.Port ?? 0;
             ConnectionIdFeature = ConnectionId;
 
-            if (AdaptedConnections != null)
-            {
-                try
-                {
-                    foreach (var adaptedConnection in AdaptedConnections)
-                    {
-                        adaptedConnection.PrepareRequest(this);
-                    }
-                }
-                catch (Exception ex)
-                {
-                    Log.LogError(0, ex, $"Uncaught exception from the {nameof(IAdaptedConnection.PrepareRequest)} method of an {nameof(IAdaptedConnection)}.");
-                }
-            }
+            PrepareRequest?.Invoke(this);
 
             _manuallySetRequestAbortToken = null;
             _abortedCts = null;
-
-            _remainingRequestHeadersBytesAllowed = ServerOptions.Limits.MaxRequestHeadersTotalSize;
-            _requestHeadersParsed = 0;
-
-            _responseBytesWritten = 0;
         }
 
         /// <summary>
@@ -385,15 +312,13 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
         /// </summary>
         public void Start()
         {
-            Reset();
             _requestProcessingTask =
                 Task.Factory.StartNew(
                     (o) => ((Frame)o).RequestProcessingAsync(),
                     this,
                     default(CancellationToken),
                     TaskCreationOptions.DenyChildAttach,
-                    TaskScheduler.Default).Unwrap();
-            _frameStartedTcs.SetResult(null);
+                    TaskScheduler.Default);
         }
 
         /// <summary>
@@ -402,26 +327,25 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
         /// Stop will be called on all active connections, and Task.WaitAll() will be called on every
         /// return value.
         /// </summary>
-        public Task StopAsync()
+        public Task Stop()
         {
             if (!_requestProcessingStopping)
             {
                 _requestProcessingStopping = true;
             }
-
-            return _requestProcessingTask ?? TaskCache.CompletedTask;
+            return _requestProcessingTask ?? TaskUtilities.CompletedTask;
         }
 
         /// <summary>
         /// Immediate kill the connection and poison the request and response streams.
         /// </summary>
-        public void Abort(Exception error = null)
+        public void Abort()
         {
-            if (Interlocked.Exchange(ref _requestAborted, 1) == 0)
+            if (Interlocked.CompareExchange(ref _requestAborted, 1, 0) == 0)
             {
                 _requestProcessingStopping = true;
 
-                _frameStreams?.RequestBody.Abort(error);
+                _frameStreams?.RequestBody.Abort();
                 _frameStreams?.ResponseBody.Abort();
 
                 try
@@ -457,16 +381,11 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
         {
             lock (_onStartingSync)
             {
-                if (HasResponseStarted)
-                {
-                    ThrowResponseAlreadyStartedException(nameof(OnStarting));
-                }
-
                 if (_onStarting == null)
                 {
-                    _onStarting = new Stack<KeyValuePair<Func<object, Task>, object>>();
+                    _onStarting = new List<KeyValuePair<Func<object, Task>, object>>();
                 }
-                _onStarting.Push(new KeyValuePair<Func<object, Task>, object>(callback, state));
+                _onStarting.Add(new KeyValuePair<Func<object, Task>, object>(callback, state));
             }
         }
 
@@ -476,15 +395,15 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
             {
                 if (_onCompleted == null)
                 {
-                    _onCompleted = new Stack<KeyValuePair<Func<object, Task>, object>>();
+                    _onCompleted = new List<KeyValuePair<Func<object, Task>, object>>();
                 }
-                _onCompleted.Push(new KeyValuePair<Func<object, Task>, object>(callback, state));
+                _onCompleted.Add(new KeyValuePair<Func<object, Task>, object>(callback, state));
             }
         }
 
         protected async Task FireOnStarting()
         {
-            Stack<KeyValuePair<Func<object, Task>, object>> onStarting = null;
+            List<KeyValuePair<Func<object, Task>, object>> onStarting = null;
             lock (_onStartingSync)
             {
                 onStarting = _onStarting;
@@ -508,7 +427,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
 
         protected async Task FireOnCompleted()
         {
-            Stack<KeyValuePair<Func<object, Task>, object>> onCompleted = null;
+            List<KeyValuePair<Func<object, Task>, object>> onCompleted = null;
             lock (_onCompletedSync)
             {
                 onCompleted = _onCompleted;
@@ -532,58 +451,31 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
 
         public void Flush()
         {
-            InitializeResponse(0).GetAwaiter().GetResult();
-            Output.Flush();
+            ProduceStartAndFireOnStarting().GetAwaiter().GetResult();
+            SocketOutput.Write(_emptyData);
         }
 
         public async Task FlushAsync(CancellationToken cancellationToken)
         {
-            await InitializeResponse(0);
-            await Output.FlushAsync(cancellationToken);
+            await ProduceStartAndFireOnStarting();
+            await SocketOutput.WriteAsync(_emptyData, cancellationToken: cancellationToken);
         }
 
         public void Write(ArraySegment<byte> data)
         {
-            // For the first write, ensure headers are flushed if Write(Chunked) isn't called.
-            var firstWrite = !HasResponseStarted;
+            ProduceStartAndFireOnStarting().GetAwaiter().GetResult();
 
-            if (firstWrite)
+            if (_autoChunk)
             {
-                InitializeResponse(data.Count).GetAwaiter().GetResult();
+                if (data.Count == 0)
+                {
+                    return;
+                }
+                WriteChunked(data);
             }
             else
             {
-                VerifyAndUpdateWrite(data.Count);
-            }
-
-            if (_canHaveBody)
-            {
-                if (_autoChunk)
-                {
-                    if (data.Count == 0)
-                    {
-                        if (firstWrite)
-                        {
-                            Flush();
-                        }
-                        return;
-                    }
-                    WriteChunked(data);
-                }
-                else
-                {
-                    CheckLastWrite();
-                    Output.Write(data);
-                }
-            }
-            else
-            {
-                HandleNonBodyResponseWrite();
-
-                if (firstWrite)
-                {
-                    Flush();
-                }
+                SocketOutput.Write(data);
             }
         }
 
@@ -594,131 +486,51 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
                 return WriteAsyncAwaited(data, cancellationToken);
             }
 
-            VerifyAndUpdateWrite(data.Count);
-
-            if (_canHaveBody)
+            if (_autoChunk)
             {
-                if (_autoChunk)
+                if (data.Count == 0)
                 {
-                    if (data.Count == 0)
-                    {
-                        return TaskCache.CompletedTask;
-                    }
-                    return WriteChunkedAsync(data, cancellationToken);
+                    return TaskUtilities.CompletedTask;
                 }
-                else
-                {
-                    CheckLastWrite();
-                    return Output.WriteAsync(data, cancellationToken: cancellationToken);
-                }
+                return WriteChunkedAsync(data, cancellationToken);
             }
             else
             {
-                HandleNonBodyResponseWrite();
-                return TaskCache.CompletedTask;
+                return SocketOutput.WriteAsync(data, cancellationToken: cancellationToken);
             }
         }
 
         public async Task WriteAsyncAwaited(ArraySegment<byte> data, CancellationToken cancellationToken)
         {
-            await InitializeResponseAwaited(data.Count);
+            await ProduceStartAndFireOnStarting();
 
-            // WriteAsyncAwaited is only called for the first write to the body.
-            // Ensure headers are flushed if Write(Chunked)Async isn't called.
-            if (_canHaveBody)
+            if (_autoChunk)
             {
-                if (_autoChunk)
+                if (data.Count == 0)
                 {
-                    if (data.Count == 0)
-                    {
-                        await FlushAsync(cancellationToken);
-                        return;
-                    }
-
-                    await WriteChunkedAsync(data, cancellationToken);
+                    return;
                 }
-                else
-                {
-                    CheckLastWrite();
-                    await Output.WriteAsync(data, cancellationToken: cancellationToken);
-                }
+                await WriteChunkedAsync(data, cancellationToken);
             }
             else
             {
-                HandleNonBodyResponseWrite();
-                await FlushAsync(cancellationToken);
-            }
-        }
-
-        private void VerifyAndUpdateWrite(int count)
-        {
-            var responseHeaders = FrameResponseHeaders;
-
-            if (responseHeaders != null &&
-                !responseHeaders.HasTransferEncoding &&
-                responseHeaders.ContentLength.HasValue &&
-                _responseBytesWritten + count > responseHeaders.ContentLength.Value)
-            {
-                _keepAlive = false;
-                throw new InvalidOperationException(
-                    $"Response Content-Length mismatch: too many bytes written ({_responseBytesWritten + count} of {responseHeaders.ContentLength.Value}).");
-            }
-
-            _responseBytesWritten += count;
-        }
-
-        private void CheckLastWrite()
-        {
-            var responseHeaders = FrameResponseHeaders;
-
-            // Prevent firing request aborted token if this is the last write, to avoid
-            // aborting the request if the app is still running when the client receives
-            // the final bytes of the response and gracefully closes the connection.
-            //
-            // Called after VerifyAndUpdateWrite(), so _responseBytesWritten has already been updated.
-            if (responseHeaders != null &&
-                !responseHeaders.HasTransferEncoding &&
-                responseHeaders.ContentLength.HasValue &&
-                _responseBytesWritten == responseHeaders.ContentLength.Value)
-            {
-                _abortedCts = null;
-            }
-        }
-
-        protected void VerifyResponseContentLength()
-        {
-            var responseHeaders = FrameResponseHeaders;
-
-            if (!HttpMethods.IsHead(Method) &&
-                !responseHeaders.HasTransferEncoding &&
-                responseHeaders.ContentLength.HasValue &&
-                _responseBytesWritten < responseHeaders.ContentLength.Value)
-            {
-                // We need to close the connection if any bytes were written since the client
-                // cannot be certain of how many bytes it will receive.
-                if (_responseBytesWritten > 0)
-                {
-                    _keepAlive = false;
-                }
-
-                ReportApplicationError(new InvalidOperationException(
-                    $"Response Content-Length mismatch: too few bytes written ({_responseBytesWritten} of {responseHeaders.ContentLength.Value})."));
+                await SocketOutput.WriteAsync(data, cancellationToken: cancellationToken);
             }
         }
 
         private void WriteChunked(ArraySegment<byte> data)
         {
-            Output.Write(data, chunk: true);
+            SocketOutput.Write(data, chunk: true);
         }
 
         private Task WriteChunkedAsync(ArraySegment<byte> data, CancellationToken cancellationToken)
         {
-            return Output.WriteAsync(data, chunk: true, cancellationToken: cancellationToken);
+            return SocketOutput.WriteAsync(data, chunk: true, cancellationToken: cancellationToken);
         }
 
         private Task WriteChunkedResponseSuffix()
         {
-            return Output.WriteAsync(_endChunkedResponseBytes);
+            return SocketOutput.WriteAsync(_endChunkedResponseBytes);
         }
 
         private static ArraySegment<byte> CreateAsciiByteArraySegment(string text)
@@ -735,47 +547,49 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
             }
 
             StringValues expect;
-            if (_httpVersion == Http.HttpVersion.Http11 &&
+            if (_httpVersion == HttpVersionType.Http11 &&
                 RequestHeaders.TryGetValue("Expect", out expect) &&
                 (expect.FirstOrDefault() ?? "").Equals("100-continue", StringComparison.OrdinalIgnoreCase))
             {
-                Output.Write(_continueBytes);
+                SocketOutput.Write(_continueBytes);
             }
         }
 
-        public Task InitializeResponse(int firstWriteByteCount)
+        public Task ProduceStartAndFireOnStarting()
         {
             if (HasResponseStarted)
             {
-                return TaskCache.CompletedTask;
+                return TaskUtilities.CompletedTask;
             }
 
             if (_onStarting != null)
             {
-                return InitializeResponseAwaited(firstWriteByteCount);
+                return ProduceStartAndFireOnStartingAwaited();
             }
 
             if (_applicationException != null)
             {
-                ThrowResponseAbortedException();
+                throw new ObjectDisposedException(
+                    "The response has been aborted due to an unhandled application exception.",
+                    _applicationException);
             }
 
-            VerifyAndUpdateWrite(firstWriteByteCount);
             ProduceStart(appCompleted: false);
 
-            return TaskCache.CompletedTask;
+            return TaskUtilities.CompletedTask;
         }
 
-        private async Task InitializeResponseAwaited(int firstWriteByteCount)
+        private async Task ProduceStartAndFireOnStartingAwaited()
         {
             await FireOnStarting();
 
             if (_applicationException != null)
             {
-                ThrowResponseAbortedException();
+                throw new ObjectDisposedException(
+                    "The response has been aborted due to an unhandled application exception.",
+                    _applicationException);
             }
 
-            VerifyAndUpdateWrite(firstWriteByteCount);
             ProduceStart(appCompleted: false);
         }
 
@@ -795,7 +609,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
 
         protected Task TryProduceInvalidRequestResponse()
         {
-            if (_requestRejectedException != null)
+            if (_requestProcessingStatus == RequestProcessingStatus.RequestStarted && _requestRejected)
             {
                 if (FrameRequestHeaders == null || FrameResponseHeaders == null)
                 {
@@ -805,30 +619,44 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
                 return ProduceEnd();
             }
 
-            return TaskCache.CompletedTask;
+            return TaskUtilities.CompletedTask;
         }
 
         protected Task ProduceEnd()
         {
-            if (_requestRejectedException != null || _applicationException != null)
+            if (_requestRejected || _applicationException != null)
             {
                 if (HasResponseStarted)
                 {
                     // We can no longer change the response, so we simply close the connection.
                     _requestProcessingStopping = true;
-                    return TaskCache.CompletedTask;
+                    return TaskUtilities.CompletedTask;
                 }
 
-                // If the request was rejected, the error state has already been set by SetBadRequestState and
-                // that should take precedence.
-                if (_requestRejectedException != null)
+                if (_requestRejected)
                 {
-                    SetErrorResponseHeaders(statusCode: _requestRejectedException.StatusCode);
+                    // 400 Bad Request
+                    StatusCode = 400;
+                    _keepAlive = false;
                 }
                 else
                 {
                     // 500 Internal Server Error
-                    SetErrorResponseHeaders(statusCode: StatusCodes.Status500InternalServerError);
+                    StatusCode = 500;
+                }
+
+                ReasonPhrase = null;
+
+                var responseHeaders = FrameResponseHeaders;
+                responseHeaders.Reset();
+                var dateHeaderValues = DateHeaderValueManager.GetDateHeaderValues();
+
+                responseHeaders.SetRawDate(dateHeaderValues.String, dateHeaderValues.Bytes);
+                responseHeaders.SetRawContentLength("0", _bytesContentLengthZero);
+
+                if (ServerOptions.AddServerHeader)
+                {
+                    responseHeaders.SetRawServer(Constants.ServerName, _bytesServer);
                 }
             }
 
@@ -845,7 +673,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
             ProduceStart(appCompleted: true);
 
             // Force flush
-            await Output.FlushAsync();
+            await SocketOutput.WriteAsync(_emptyData);
 
             await WriteSuffix();
         }
@@ -864,19 +692,11 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
                 ConnectionControl.End(ProduceEndType.ConnectionKeepAlive);
             }
 
-            if (HttpMethods.IsHead(Method) && _responseBytesWritten > 0)
-            {
-                Log.ConnectionHeadResponseBodyWrite(ConnectionId, _responseBytesWritten);
-            }
-
-            return TaskCache.CompletedTask;
+            return TaskUtilities.CompletedTask;
         }
 
         private async Task WriteAutoChunkSuffixAwaited()
         {
-            // For the same reason we call CheckLastWrite() in Content-Length responses.
-            _abortedCts = null;
-
             await WriteChunkedResponseSuffix();
 
             if (_keepAlive)
@@ -890,81 +710,64 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
             bool appCompleted)
         {
             var responseHeaders = FrameResponseHeaders;
+            responseHeaders.SetReadOnly();
+
             var hasConnection = responseHeaders.HasConnection;
-            var connectionOptions = FrameHeaders.ParseConnection(responseHeaders.HeaderConnection);
-            var hasTransferEncoding = responseHeaders.HasTransferEncoding;
-            var transferCoding = FrameHeaders.GetFinalTransferCoding(responseHeaders.HeaderTransferEncoding);
 
-            var end = Output.ProducingStart();
-
+            var end = SocketOutput.ProducingStart();
             if (_keepAlive && hasConnection)
             {
-                _keepAlive = (connectionOptions & ConnectionOptions.KeepAlive) == ConnectionOptions.KeepAlive;
-            }
-
-            // https://tools.ietf.org/html/rfc7230#section-3.3.1
-            // If any transfer coding other than
-            // chunked is applied to a response payload body, the sender MUST either
-            // apply chunked as the final transfer coding or terminate the message
-            // by closing the connection.
-            if (hasTransferEncoding && transferCoding != TransferCoding.Chunked)
-            {
-                _keepAlive = false;
-            }
-
-            // Set whether response can have body
-            _canHaveBody = StatusCanHaveBody(StatusCode) && Method != "HEAD";
-
-            // Don't set the Content-Length or Transfer-Encoding headers
-            // automatically for HEAD requests or 204, 205, 304 responses.
-            if (_canHaveBody)
-            {
-                if (!hasTransferEncoding && !responseHeaders.ContentLength.HasValue)
+                foreach (var connectionValue in responseHeaders.HeaderConnection)
                 {
-                    if (appCompleted && StatusCode != StatusCodes.Status101SwitchingProtocols)
+                    if (connectionValue.IndexOf("close", StringComparison.OrdinalIgnoreCase) != -1)
+                    {
+                        _keepAlive = false;
+                        break;
+                    }
+                }
+            }
+
+            if (_keepAlive && !responseHeaders.HasTransferEncoding && !responseHeaders.HasContentLength)
+            {
+                if (appCompleted)
+                {
+                    // Don't set the Content-Length or Transfer-Encoding headers
+                    // automatically for HEAD requests or 101, 204, 205, 304 responses.
+                    if (Method != "HEAD" && StatusCanHaveBody(StatusCode))
                     {
                         // Since the app has completed and we are only now generating
                         // the headers we can safely set the Content-Length to 0.
-                        responseHeaders.ContentLength = 0;
+                        responseHeaders.SetRawContentLength("0", _bytesContentLengthZero);
+                    }
+                }
+                else
+                {
+                    // Note for future reference: never change this to set _autoChunk to true on HTTP/1.0
+                    // connections, even if we were to infer the client supports it because an HTTP/1.0 request
+                    // was received that used chunked encoding. Sending a chunked response to an HTTP/1.0
+                    // client would break compliance with RFC 7230 (section 3.3.1):
+                    //
+                    // A server MUST NOT send a response containing Transfer-Encoding unless the corresponding
+                    // request indicates HTTP/1.1 (or later).
+                    if (_httpVersion == HttpVersionType.Http11)
+                    {
+                        _autoChunk = true;
+                        responseHeaders.SetRawTransferEncoding("chunked", _bytesTransferEncodingChunked);
                     }
                     else
                     {
-                        // Note for future reference: never change this to set _autoChunk to true on HTTP/1.0
-                        // connections, even if we were to infer the client supports it because an HTTP/1.0 request
-                        // was received that used chunked encoding. Sending a chunked response to an HTTP/1.0
-                        // client would break compliance with RFC 7230 (section 3.3.1):
-                        //
-                        // A server MUST NOT send a response containing Transfer-Encoding unless the corresponding
-                        // request indicates HTTP/1.1 (or later).
-                        if (_httpVersion == Http.HttpVersion.Http11 && StatusCode != StatusCodes.Status101SwitchingProtocols)
-                        {
-                            _autoChunk = true;
-                            responseHeaders.SetRawTransferEncoding("chunked", _bytesTransferEncodingChunked);
-                        }
-                        else
-                        {
-                            _keepAlive = false;
-                        }
+                        _keepAlive = false;
                     }
                 }
             }
-            else if (hasTransferEncoding)
+
+            if (!_keepAlive && !hasConnection && _httpVersion != HttpVersionType.Http10)
             {
-                RejectNonBodyTransferEncodingResponse(appCompleted);
+                responseHeaders.SetRawConnection("close", _bytesConnectionClose);
             }
-
-            responseHeaders.SetReadOnly();
-
-            if (!hasConnection)
+            else if (_keepAlive && !hasConnection && _httpVersion == HttpVersionType.Http10)
             {
-                if (!_keepAlive)
-                {
-                    responseHeaders.SetRawConnection("close", _bytesConnectionClose);
-                }
-                else if (_httpVersion == Http.HttpVersion.Http10)
-                {
-                    responseHeaders.SetRawConnection("keep-alive", _bytesConnectionKeepAlive);
-                }
+                responseHeaders.SetRawConnection("keep-alive", _bytesConnectionKeepAlive);
             }
 
             if (ServerOptions.AddServerHeader && !responseHeaders.HasServer)
@@ -983,17 +786,13 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
             responseHeaders.CopyTo(ref end);
             end.CopyFrom(_bytesEndHeaders, 0, _bytesEndHeaders.Length);
 
-            Output.ProducingComplete(end);
+            SocketOutput.ProducingComplete(end);
         }
 
-        public RequestLineStatus TakeStartLine(SocketInput input)
+        protected RequestLineStatus TakeStartLine(SocketInput input)
         {
-            const int MaxInvalidRequestLineChars = 32;
-
             var scan = input.ConsumingStart();
-            var start = scan;
             var consumed = scan;
-            var end = scan;
 
             try
             {
@@ -1005,43 +804,22 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
                     return RequestLineStatus.Empty;
                 }
 
-                if (_requestProcessingStatus == RequestProcessingStatus.RequestPending)
-                {
-                    ConnectionControl.ResetTimeout(_requestHeadersTimeoutMilliseconds, TimeoutAction.SendTimeoutResponse);
-                }
-
                 _requestProcessingStatus = RequestProcessingStatus.RequestStarted;
-
-                int bytesScanned;
-                if (end.Seek(ByteLF, out bytesScanned, ServerOptions.Limits.MaxRequestLineSize) == -1)
-                {
-                    if (bytesScanned >= ServerOptions.Limits.MaxRequestLineSize)
-                    {
-                        RejectRequest(RequestRejectionReason.RequestLineTooLong);
-                    }
-                    else
-                    {
-                        return RequestLineStatus.Incomplete;
-                    }
-                }
-                end.Take();
 
                 string method;
                 var begin = scan;
                 if (!begin.GetKnownMethod(out method))
                 {
-                    if (scan.Seek(ByteSpace, ref end) == -1)
+                    if (scan.Seek(ref _vectorSpaces) == -1)
                     {
-                        RejectRequest(RequestRejectionReason.InvalidRequestLine,
-                            Log.IsEnabled(LogLevel.Information) ? start.GetAsciiStringEscaped(end, MaxInvalidRequestLineChars) : string.Empty);
+                        return RequestLineStatus.MethodIncomplete;
                     }
 
-                    method = begin.GetAsciiString(ref scan);
+                    method = begin.GetAsciiString(scan);
 
                     if (method == null)
                     {
-                        RejectRequest(RequestRejectionReason.InvalidRequestLine,
-                            Log.IsEnabled(LogLevel.Information) ? start.GetAsciiStringEscaped(end, MaxInvalidRequestLineChars) : string.Empty);
+                        RejectRequest("Missing method.");
                     }
 
                     // Note: We're not in the fast path any more (GetKnownMethod should have handled any HTTP Method we're aware of)
@@ -1050,8 +828,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
                     {
                         if (!IsValidTokenChar(method[i]))
                         {
-                            RejectRequest(RequestRejectionReason.InvalidRequestLine,
-                                Log.IsEnabled(LogLevel.Information) ? start.GetAsciiStringEscaped(end, MaxInvalidRequestLineChars) : string.Empty);
+                            RejectRequest("Invalid method.");
                         }
                     }
                 }
@@ -1063,20 +840,18 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
                 scan.Take();
                 begin = scan;
                 var needDecode = false;
-                var chFound = scan.Seek(ByteSpace, ByteQuestionMark, BytePercentage, ref end);
+                var chFound = scan.Seek(ref _vectorSpaces, ref _vectorQuestionMarks, ref _vectorPercentages);
                 if (chFound == -1)
                 {
-                    RejectRequest(RequestRejectionReason.InvalidRequestLine,
-                        Log.IsEnabled(LogLevel.Information) ? start.GetAsciiStringEscaped(end, MaxInvalidRequestLineChars) : string.Empty);
+                    return RequestLineStatus.TargetIncomplete;
                 }
-                else if (chFound == BytePercentage)
+                else if (chFound == '%')
                 {
                     needDecode = true;
-                    chFound = scan.Seek(ByteSpace, ByteQuestionMark, ref end);
+                    chFound = scan.Seek(ref _vectorSpaces, ref _vectorQuestionMarks);
                     if (chFound == -1)
                     {
-                        RejectRequest(RequestRejectionReason.InvalidRequestLine,
-                            Log.IsEnabled(LogLevel.Information) ? start.GetAsciiStringEscaped(end, MaxInvalidRequestLineChars) : string.Empty);
+                        return RequestLineStatus.TargetIncomplete;
                     }
                 }
 
@@ -1084,54 +859,59 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
                 var pathEnd = scan;
 
                 var queryString = "";
-                if (chFound == ByteQuestionMark)
+                if (chFound == '?')
                 {
                     begin = scan;
-                    if (scan.Seek(ByteSpace, ref end) == -1)
+                    if (scan.Seek(ref _vectorSpaces) == -1)
                     {
-                        RejectRequest(RequestRejectionReason.InvalidRequestLine,
-                            Log.IsEnabled(LogLevel.Information) ? start.GetAsciiStringEscaped(end, MaxInvalidRequestLineChars) : string.Empty);
+                        return RequestLineStatus.TargetIncomplete;
                     }
-                    queryString = begin.GetAsciiString(ref scan);
+                    queryString = begin.GetAsciiString(scan);
                 }
 
                 var queryEnd = scan;
 
-                if (pathBegin.Peek() == ByteSpace)
+                if (pathBegin.Peek() == ' ')
                 {
-                    RejectRequest(RequestRejectionReason.InvalidRequestLine,
-                        Log.IsEnabled(LogLevel.Information) ? start.GetAsciiStringEscaped(end, MaxInvalidRequestLineChars) : string.Empty);
+                    RejectRequest("Missing request target.");
                 }
 
                 scan.Take();
                 begin = scan;
-                if (scan.Seek(ByteCR, ref end) == -1)
+                if (scan.Seek(ref _vectorCRs) == -1)
                 {
-                    RejectRequest(RequestRejectionReason.InvalidRequestLine,
-                        Log.IsEnabled(LogLevel.Information) ? start.GetAsciiStringEscaped(end, MaxInvalidRequestLineChars) : string.Empty);
+                    return RequestLineStatus.VersionIncomplete;
                 }
 
                 string httpVersion;
                 if (!begin.GetKnownVersion(out httpVersion))
                 {
-                    httpVersion = begin.GetAsciiStringEscaped(scan, 9);
+                    // A slower fallback is necessary since the iterator's PeekLong() method
+                    // used in GetKnownVersion() only examines two memory blocks at most.
+                    // Although unlikely, it is possible that the 8 bytes forming the version
+                    // could be spread out on more than two blocks, if the connection
+                    // happens to be unusually slow.
+                    httpVersion = begin.GetAsciiString(scan);
 
-                    if (httpVersion == string.Empty)
+                    if (httpVersion == null)
                     {
-                        RejectRequest(RequestRejectionReason.InvalidRequestLine,
-                            Log.IsEnabled(LogLevel.Information) ? start.GetAsciiStringEscaped(end, MaxInvalidRequestLineChars) : string.Empty);
+                        RejectRequest("Missing HTTP version.");
                     }
-                    else
+                    else if (httpVersion != "HTTP/1.0" && httpVersion != "HTTP/1.1")
                     {
-                        RejectRequest(RequestRejectionReason.UnrecognizedHTTPVersion, httpVersion);
+                        RejectRequest("Unrecognized HTTP version.");
                     }
                 }
 
-                scan.Take(); // consume CR
-                if (scan.Take() != ByteLF)
+                scan.Take();
+                var next = scan.Take();
+                if (next == -1)
                 {
-                    RejectRequest(RequestRejectionReason.InvalidRequestLine,
-                        Log.IsEnabled(LogLevel.Information) ? start.GetAsciiStringEscaped(end, MaxInvalidRequestLineChars) : string.Empty);
+                    return RequestLineStatus.Incomplete;
+                }
+                else if (next != '\n')
+                {
+                    RejectRequest("Missing LF in request line.");
                 }
 
                 // URIs are always encoded/escaped to ASCII https://tools.ietf.org/html/rfc3986#page-11
@@ -1142,16 +922,16 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
                 if (needDecode)
                 {
                     // Read raw target before mutating memory.
-                    rawTarget = pathBegin.GetAsciiString(ref queryEnd);
+                    rawTarget = pathBegin.GetAsciiString(queryEnd);
 
                     // URI was encoded, unescape and then parse as utf8
                     pathEnd = UrlPathDecoder.Unescape(pathBegin, pathEnd);
-                    requestUrlPath = pathBegin.GetUtf8String(ref pathEnd);
+                    requestUrlPath = pathBegin.GetUtf8String(pathEnd);
                 }
                 else
                 {
                     // URI wasn't encoded, parse as ASCII
-                    requestUrlPath = pathBegin.GetAsciiString(ref pathEnd);
+                    requestUrlPath = pathBegin.GetAsciiString(pathEnd);
 
                     if (queryString.Length == 0)
                     {
@@ -1161,7 +941,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
                     }
                     else
                     {
-                        rawTarget = pathBegin.GetAsciiString(ref queryEnd);
+                        rawTarget = pathBegin.GetAsciiString(queryEnd);
                     }
                 }
 
@@ -1194,7 +974,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
             }
             finally
             {
-                input.ConsumingComplete(consumed, end);
+                input.ConsumingComplete(consumed, scan);
             }
         }
 
@@ -1259,98 +1039,96 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
         {
             var scan = input.ConsumingStart();
             var consumed = scan;
-            var end = scan;
             try
             {
-                while (!end.IsEnd)
+                while (!scan.IsEnd)
                 {
-                    var ch = end.Peek();
+                    var ch = scan.Peek();
                     if (ch == -1)
                     {
                         return false;
                     }
-                    else if (ch == ByteCR)
+                    else if (ch == '\r')
                     {
                         // Check for final CRLF.
-                        end.Take();
-                        ch = end.Take();
+                        scan.Take();
+                        ch = scan.Take();
 
                         if (ch == -1)
                         {
                             return false;
                         }
-                        else if (ch == ByteLF)
+                        else if (ch == '\n')
                         {
-                            ConnectionControl.CancelTimeout();
-                            consumed = end;
+                            consumed = scan;
                             return true;
                         }
 
                         // Headers don't end in CRLF line.
-                        RejectRequest(RequestRejectionReason.HeadersCorruptedInvalidHeaderSequence);
+                        RejectRequest("Headers corrupted, invalid header sequence.");
                     }
-                    else if (ch == ByteSpace || ch == ByteTab)
+                    else if (ch == ' ' || ch == '\t')
                     {
-                        RejectRequest(RequestRejectionReason.HeaderLineMustNotStartWithWhitespace);
-                    }
-
-                    // If we've parsed the max allowed numbers of headers and we're starting a new
-                    // one, we've gone over the limit.
-                    if (_requestHeadersParsed == ServerOptions.Limits.MaxRequestHeaderCount)
-                    {
-                        RejectRequest(RequestRejectionReason.TooManyHeaders);
+                        RejectRequest("Header line must not start with whitespace.");
                     }
 
-                    int bytesScanned;
-                    if (end.Seek(ByteLF, out bytesScanned, _remainingRequestHeadersBytesAllowed) == -1)
+                    var beginName = scan;
+                    if (scan.Seek(ref _vectorColons, ref _vectorCRs) == -1)
                     {
-                        if (bytesScanned >= _remainingRequestHeadersBytesAllowed)
-                        {
-                            RejectRequest(RequestRejectionReason.HeadersExceedMaxTotalSize);
-                        }
-                        else
+                        return false;
+                    }
+                    var endName = scan;
+
+                    ch = scan.Take();
+                    if (ch != ':')
+                    {
+                        RejectRequest("No ':' character found in header line.");
+                    }
+
+                    var validateName = beginName;
+                    if (validateName.Seek(ref _vectorSpaces, ref _vectorTabs, ref _vectorColons) != ':')
+                    {
+                        RejectRequest("Whitespace is not allowed in header name.");
+                    }
+
+                    var beginValue = scan;
+                    ch = scan.Peek();
+
+                    if (ch == -1)
+                    {
+                        return false;
+                    }
+
+                    // Skip header value leading whitespace.
+                    while (ch == ' ' || ch == '\t')
+                    {
+                        scan.Take();
+                        beginValue = scan;
+
+                        ch = scan.Peek();
+                        if (ch == -1)
                         {
                             return false;
                         }
                     }
 
-                    var beginName = scan;
-                    if (scan.Seek(ByteColon, ref end) == -1)
-                    {
-                        RejectRequest(RequestRejectionReason.NoColonCharacterFoundInHeaderLine);
-                    }
-                    var endName = scan;
-
-                    scan.Take();
-
-                    var validateName = beginName;
-                    if (validateName.Seek(ByteSpace, ByteTab, ref endName) != -1)
-                    {
-                        RejectRequest(RequestRejectionReason.WhitespaceIsNotAllowedInHeaderName);
-                    }
-
-                    var beginValue = scan;
-                    ch = scan.Take();
-
-                    while (ch == ByteSpace || ch == ByteTab)
-                    {
-                        beginValue = scan;
-                        ch = scan.Take();
-                    }
-
                     scan = beginValue;
-                    if (scan.Seek(ByteCR, ref end) == -1)
+                    if (scan.Seek(ref _vectorCRs) == -1)
                     {
-                        RejectRequest(RequestRejectionReason.MissingCRInHeaderLine);
+                        // no "\r" in sight, burn used bytes and go back to await more data
+                        return false;
                     }
 
                     scan.Take(); // we know this is '\r'
                     ch = scan.Take(); // expecting '\n'
-                    end = scan;
 
-                    if (ch != ByteLF)
+                    if (ch == -1)
                     {
-                        RejectRequest(RequestRejectionReason.HeaderValueMustNotContainCR);
+                        return false;
+                    }
+                    else if (ch != '\n')
+                    {
+                        RejectRequest("Header line must end in CRLF; only CR found.");
                     }
 
                     var next = scan.Peek();
@@ -1358,7 +1136,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
                     {
                         return false;
                     }
-                    else if (next == ByteSpace || next == ByteTab)
+                    else if (next == ' ' || next == '\t')
                     {
                         // From https://tools.ietf.org/html/rfc7230#section-3.2.4:
                         //
@@ -1377,12 +1155,12 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
                         // explaining that obsolete line folding is unacceptable, or replace
                         // each received obs-fold with one or more SP octets prior to
                         // interpreting the field value or forwarding the message downstream.
-                        RejectRequest(RequestRejectionReason.HeaderValueLineFoldingNotSupported);
+                        RejectRequest("Header value line folding not supported.");
                     }
 
                     // Trim trailing whitespace from header value by repeatedly advancing to next
                     // whitespace or CR.
-                    //
+                    // 
                     // - If CR is found, this is the end of the header value.
                     // - If whitespace is found, this is the _tentative_ end of the header value.
                     //   If non-whitespace is found after it and it's not CR, seek again to the next
@@ -1391,138 +1169,52 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
                     var endValue = scan;
                     do
                     {
-                        ws.Seek(ByteSpace, ByteTab, ByteCR);
+                        ws.Seek(ref _vectorSpaces, ref _vectorTabs, ref _vectorCRs);
                         endValue = ws;
 
                         ch = ws.Take();
-                        while (ch == ByteSpace || ch == ByteTab)
+                        while (ch == ' ' || ch == '\t')
                         {
                             ch = ws.Take();
                         }
-                    } while (ch != ByteCR);
+                    } while (ch != '\r');
 
                     var name = beginName.GetArraySegment(endName);
-                    var value = beginValue.GetAsciiString(ref endValue);
+                    var value = beginValue.GetAsciiString(endValue);
 
                     consumed = scan;
                     requestHeaders.Append(name.Array, name.Offset, name.Count, value);
-
-                    _remainingRequestHeadersBytesAllowed -= bytesScanned;
-                    _requestHeadersParsed++;
                 }
 
                 return false;
             }
             finally
             {
-                input.ConsumingComplete(consumed, end);
+                input.ConsumingComplete(consumed, scan);
             }
         }
 
         public bool StatusCanHaveBody(int statusCode)
         {
             // List of status codes taken from Microsoft.Net.Http.Server.Response
-            return statusCode != StatusCodes.Status204NoContent &&
-                   statusCode != StatusCodes.Status205ResetContent &&
-                   statusCode != StatusCodes.Status304NotModified;
+            return statusCode != 101 &&
+                   statusCode != 204 &&
+                   statusCode != 205 &&
+                   statusCode != 304;
         }
 
-        private void ThrowResponseAlreadyStartedException(string value)
+        public void RejectRequest(string message)
         {
-            throw new InvalidOperationException($"{value} cannot be set, response has already started.");
-        }
-
-        private void RejectNonBodyTransferEncodingResponse(bool appCompleted)
-        {
-            var ex = new InvalidOperationException($"Transfer-Encoding set on a {StatusCode} non-body request.");
-            if (!appCompleted)
-            {
-                // Back out of header creation surface exeception in user code
-                _requestProcessingStatus = RequestProcessingStatus.RequestStarted;
-                throw ex;
-            }
-            else
-            {
-                ReportApplicationError(ex);
-
-                // 500 Internal Server Error
-                SetErrorResponseHeaders(statusCode: StatusCodes.Status500InternalServerError);
-            }
-        }
-
-        private void SetErrorResponseHeaders(int statusCode)
-        {
-            Debug.Assert(!HasResponseStarted, $"{nameof(SetErrorResponseHeaders)} called after response had already started.");
-
-            StatusCode = statusCode;
-            ReasonPhrase = null;
-
-            if (FrameResponseHeaders == null)
-            {
-                InitializeHeaders();
-            }
-
-            var responseHeaders = FrameResponseHeaders;
-            responseHeaders.Reset();
-            var dateHeaderValues = DateHeaderValueManager.GetDateHeaderValues();
-
-            responseHeaders.SetRawDate(dateHeaderValues.String, dateHeaderValues.Bytes);
-            responseHeaders.ContentLength = 0;
-
-            if (ServerOptions.AddServerHeader)
-            {
-                responseHeaders.SetRawServer(Constants.ServerName, _bytesServer);
-            }
-        }
-
-        public void HandleNonBodyResponseWrite()
-        {
-            // Writes to HEAD response are ignored and logged at the end of the request
-            if (Method != "HEAD")
-            {
-                // Throw Exception for 204, 205, 304 responses.
-                throw new InvalidOperationException($"Write to non-body {StatusCode} response.");
-            }
-        }
-
-        private void ThrowResponseAbortedException()
-        {
-            throw new ObjectDisposedException(
-                    "The response has been aborted due to an unhandled application exception.",
-                    _applicationException);
-        }
-
-        public void RejectRequest(RequestRejectionReason reason)
-        {
-            RejectRequest(BadHttpRequestException.GetException(reason));
-        }
-
-        public void RejectRequest(RequestRejectionReason reason, string value)
-        {
-            RejectRequest(BadHttpRequestException.GetException(reason, value));
-        }
-
-        private void RejectRequest(BadHttpRequestException ex)
-        {
-            Log.ConnectionBadRequest(ConnectionId, ex);
+            var ex = new BadHttpRequestException(message);
+            SetBadRequestState(ex);
             throw ex;
-        }
-
-        public void SetBadRequestState(RequestRejectionReason reason)
-        {
-            SetBadRequestState(BadHttpRequestException.GetException(reason));
         }
 
         public void SetBadRequestState(BadHttpRequestException ex)
         {
-            if (!HasResponseStarted)
-            {
-                SetErrorResponseHeaders(ex.StatusCode);
-            }
-
-            _keepAlive = false;
             _requestProcessingStopping = true;
-            _requestRejectedException = ex;
+            _requestRejected = true;
+            Log.ConnectionBadRequest(ConnectionId, ex);
         }
 
         protected void ReportApplicationError(Exception ex)
@@ -1543,14 +1235,24 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
             Log.ApplicationError(ConnectionId, ex);
         }
 
-        public enum RequestLineStatus
+        private enum HttpVersionType
+        {
+            Unset = -1,
+            Http10 = 0,
+            Http11 = 1
+        }
+
+        protected enum RequestLineStatus
         {
             Empty,
+            MethodIncomplete,
+            TargetIncomplete,
+            VersionIncomplete,
             Incomplete,
             Done
         }
 
-        private enum RequestProcessingStatus
+        protected enum RequestProcessingStatus
         {
             RequestPending,
             RequestStarted,

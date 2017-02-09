@@ -37,7 +37,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel
         {
             if (IsUnixPipe)
             {
-                if (string.IsNullOrEmpty(PathBase))
+                if (String.IsNullOrEmpty(PathBase))
                 {
                     return Scheme.ToLowerInvariant() + "://" + Host.ToLowerInvariant();
                 }
