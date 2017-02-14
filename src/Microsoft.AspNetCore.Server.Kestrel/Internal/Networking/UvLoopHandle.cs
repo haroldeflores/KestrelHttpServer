@@ -23,14 +23,19 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Networking
             _uv.loop_init(this);
         }
 
-        public int Run(int mode = 0)
+        public void Run(int mode = 0)
         {
-            return _uv.run(this, mode);
+            _uv.run(this, mode);
         }
 
         public void Stop()
         {
             _uv.stop(this);
+        }
+
+        public long Now()
+        {
+            return _uv.now(this);
         }
 
         unsafe protected override bool ReleaseHandle()

@@ -1,44 +1,44 @@
 // Copyright (c) .NET Foundation. All rights reserved.
 // Licensed under the Apache License, Version 2.0. See License.txt in the project root for license information.
 
-using System.Collections.Generic;
-using Microsoft.AspNetCore.Server.Kestrel.Internal.Infrastructure;
+using System;
 using Microsoft.AspNetCore.Server.Kestrel.Internal.Networking;
 
 namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
 {
-    public class ListenerContext : ServiceContext
+    public class ListenerContext
     {
-        public ListenerContext()
+        public ListenerContext(ServiceContext serviceContext)
         {
+            ServiceContext = serviceContext;
         }
 
-        public ListenerContext(ServiceContext serviceContext) 
-            : base(serviceContext)
-        {
-            Memory = new MemoryPool();
-            WriteReqPool = new Queue<UvWriteReq>(SocketOutput.MaxPooledWriteReqs);
-        }
+        public ServiceContext ServiceContext { get; set; }
 
-        public ListenerContext(ListenerContext listenerContext)
-            : base(listenerContext)
-        {
-            ServerAddress = listenerContext.ServerAddress;
-            Thread = listenerContext.Thread;
-            Memory = listenerContext.Memory;
-            ConnectionManager = listenerContext.ConnectionManager;
-            WriteReqPool = listenerContext.WriteReqPool;
-            Log = listenerContext.Log;
-        }
-
-        public ServerAddress ServerAddress { get; set; }
+        public ListenOptions ListenOptions { get; set; }
 
         public KestrelThread Thread { get; set; }
 
-        public MemoryPool Memory { get; set; }
-
-        public ConnectionManager ConnectionManager { get; set; }
-
-        public Queue<UvWriteReq> WriteReqPool { get; set; }
+        /// <summary>
+        /// Creates a socket which can be used to accept an incoming connection.
+        /// </summary>
+        protected UvStreamHandle CreateAcceptSocket()
+        {
+            switch (ListenOptions.Type)
+            {
+                case ListenType.IPEndPoint:
+                case ListenType.FileHandle:
+                    var tcpHandle = new UvTcpHandle(ServiceContext.Log);
+                    tcpHandle.Init(Thread.Loop, Thread.QueueCloseHandle);
+                    tcpHandle.NoDelay(ListenOptions.NoDelay);
+                    return tcpHandle;
+                case ListenType.SocketPath:
+                    var pipeHandle = new UvPipeHandle(ServiceContext.Log);
+                    pipeHandle.Init(Thread.Loop, Thread.QueueCloseHandle);
+                    return pipeHandle;
+                default:
+                    throw new InvalidOperationException();
+            }
+        }
     }
 }

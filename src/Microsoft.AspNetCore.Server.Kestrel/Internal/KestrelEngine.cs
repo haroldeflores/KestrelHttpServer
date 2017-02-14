@@ -3,13 +3,17 @@
 
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading.Tasks;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Server.Kestrel.Internal.Http;
+using Microsoft.AspNetCore.Server.Kestrel.Internal.Infrastructure;
 using Microsoft.AspNetCore.Server.Kestrel.Internal.Networking;
+using Microsoft.Extensions.Logging;
 
 namespace Microsoft.AspNetCore.Server.Kestrel.Internal
 {
-    public class KestrelEngine : ServiceContext, IDisposable
+    public class KestrelEngine : IDisposable
     {
         public KestrelEngine(ServiceContext context)
             : this(new Libuv(), context)
@@ -17,14 +21,20 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal
 
         // For testing
         internal KestrelEngine(Libuv uv, ServiceContext context)
-           : base(context)
         {
             Libuv = uv;
+            ServiceContext = context;
             Threads = new List<KestrelThread>();
         }
 
         public Libuv Libuv { get; private set; }
+        public ServiceContext ServiceContext { get; set; }
         public List<KestrelThread> Threads { get; private set; }
+
+        public IApplicationLifetime AppLifetime => ServiceContext.AppLifetime;
+        public IKestrelTrace Log => ServiceContext.Log;
+        public IThreadPool ThreadPool => ServiceContext.ThreadPool;
+        public KestrelServerOptions ServerOptions => ServiceContext.ServerOptions;
 
         public void Start(int count)
         {
@@ -41,56 +51,58 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal
 
         public void Dispose()
         {
-            foreach (var thread in Threads)
+            try
             {
-                thread.Stop(TimeSpan.FromSeconds(2.5));
+                Task.WaitAll(Threads.Select(thread => thread.StopAsync(TimeSpan.FromSeconds(2.5))).ToArray());
             }
+            catch (AggregateException aggEx)
+            {
+                // An uncaught exception was likely thrown from the libuv event loop.
+                // The original error that crashed one loop may have caused secondary errors in others.
+                // Make sure that the stack trace of the original error is logged.
+                foreach (var ex in aggEx.InnerExceptions)
+                {
+                    Log.LogCritical("Failed to gracefully close Kestrel.", ex);
+                }
+
+                throw;
+            }
+
             Threads.Clear();
+#if DEBUG
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            GC.Collect();
+#endif
         }
 
-        public IDisposable CreateServer(ServerAddress address)
+        public IDisposable CreateServer(ListenOptions listenOptions)
         {
             var listeners = new List<IAsyncDisposable>();
 
-            var usingPipes = address.IsUnixPipe;
-
             try
             {
-                var pipeName = (Libuv.IsWindows ? @"\\.\pipe\kestrel_" : "/tmp/kestrel_") + Guid.NewGuid().ToString("n");
-                var pipeMessage = Guid.NewGuid().ToByteArray();
-
-                var single = Threads.Count == 1;
-                var first = true;
-
-                foreach (var thread in Threads)
+                if (Threads.Count == 1)
                 {
-                    if (single)
-                    {
-                        var listener = usingPipes ?
-                            (Listener) new PipeListener(this) :
-                            new TcpListener(this);
-                        listeners.Add(listener);
-                        listener.StartAsync(address, thread).Wait();
-                    }
-                    else if (first)
-                    {
-                        var listener = usingPipes
-                            ? (ListenerPrimary) new PipeListenerPrimary(this)
-                            : new TcpListenerPrimary(this);
+                    var listener = new Listener(ServiceContext);
+                    listeners.Add(listener);
+                    listener.StartAsync(listenOptions, Threads[0]).Wait();
+                }
+                else
+                {
+                    var pipeName = (Libuv.IsWindows ? @"\\.\pipe\kestrel_" : "/tmp/kestrel_") + Guid.NewGuid().ToString("n");
+                    var pipeMessage = Guid.NewGuid().ToByteArray();
 
-                        listeners.Add(listener);
-                        listener.StartAsync(pipeName, pipeMessage, address, thread).Wait();
-                    }
-                    else
-                    {
-                        var listener = usingPipes
-                            ? (ListenerSecondary) new PipeListenerSecondary(this)
-                            : new TcpListenerSecondary(this);
-                        listeners.Add(listener);
-                        listener.StartAsync(pipeName, pipeMessage, address, thread).Wait();
-                    }
+                    var listenerPrimary = new ListenerPrimary(ServiceContext);
+                    listeners.Add(listenerPrimary);
+                    listenerPrimary.StartAsync(pipeName, pipeMessage, listenOptions, Threads[0]).Wait();
 
-                    first = false;
+                    foreach (var thread in Threads.Skip(1))
+                    {
+                        var listenerSecondary = new ListenerSecondary(ServiceContext);
+                        listeners.Add(listenerSecondary);
+                        listenerSecondary.StartAsync(pipeName, pipeMessage, listenOptions, thread).Wait();
+                    }
                 }
 
                 return new Disposable(() =>
@@ -101,23 +113,17 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal
             catch
             {
                 DisposeListeners(listeners);
-
                 throw;
             }
         }
 
         private void DisposeListeners(List<IAsyncDisposable> listeners)
         {
-            var disposeTasks = new List<Task>();
+            var disposeTasks = listeners.Select(listener => listener.DisposeAsync()).ToArray();
 
-            foreach (var listener in listeners)
+            if (!Task.WaitAll(disposeTasks, TimeSpan.FromSeconds(2.5)))
             {
-                 disposeTasks.Add(listener.DisposeAsync());
-            }
-
-            if (!Task.WhenAll(disposeTasks).Wait(ServerOptions.ShutdownTimeout))
-            {
-                Log.NotAllConnectionsClosedGracefully();
+                Log.LogError(0, null, "Disposing listeners failed");
             }
         }
     }

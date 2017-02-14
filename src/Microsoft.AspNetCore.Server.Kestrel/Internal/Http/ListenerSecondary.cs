@@ -12,10 +12,10 @@ using Microsoft.Extensions.Logging;
 namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
 {
     /// <summary>
-    /// A secondary listener is delegated requests from a primary listener via a named pipe or 
+    /// A secondary listener is delegated requests from a primary listener via a named pipe or
     /// UNIX domain socket.
     /// </summary>
-    public abstract class ListenerSecondary : ListenerContext, IAsyncDisposable
+    public class ListenerSecondary : ListenerContext, IAsyncDisposable
     {
         private string _pipeName;
         private byte[] _pipeMessage;
@@ -23,27 +23,27 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
         private Libuv.uv_buf_t _buf;
         private bool _closed;
 
-        protected ListenerSecondary(ServiceContext serviceContext) : base(serviceContext)
+        public ListenerSecondary(ServiceContext serviceContext) : base(serviceContext)
         {
             _ptr = Marshal.AllocHGlobal(4);
         }
 
         UvPipeHandle DispatchPipe { get; set; }
 
+        public IKestrelTrace Log => ServiceContext.Log;
+
         public Task StartAsync(
             string pipeName,
             byte[] pipeMessage,
-            ServerAddress address,
+            ListenOptions listenOptions,
             KestrelThread thread)
         {
             _pipeName = pipeName;
             _pipeMessage = pipeMessage;
             _buf = thread.Loop.Libuv.buf_init(_ptr, 4);
 
-            ServerAddress = address;
+            ListenOptions = listenOptions;
             Thread = thread;
-            ConnectionManager = new ConnectionManager(thread);
-
             DispatchPipe = new UvPipeHandle(Log);
 
             var tcs = new TaskCompletionSource<int>(this);
@@ -173,11 +173,6 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
             }
         }
 
-        /// <summary>
-        /// Creates a socket which can be used to accept an incoming connection
-        /// </summary>
-        protected abstract UvStreamHandle CreateAcceptSocket();
-
         private void FreeBuffer()
         {
             var ptr = Interlocked.Exchange(ref _ptr, IntPtr.Zero);
@@ -203,27 +198,12 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
 
                     listener._closed = true;
 
-                    listener.ConnectionManager.WalkConnectionsAndClose();
-                }, this).ConfigureAwait(false);
-
-                await ConnectionManager.WaitForConnectionCloseAsync().ConfigureAwait(false);
-
-                await Thread.PostAsync(state =>
-                {
-                    var listener = (ListenerSecondary)state;
-                    var writeReqPool = listener.WriteReqPool;
-                    while (writeReqPool.Count > 0)
-                    {
-                        writeReqPool.Dequeue().Dispose();
-                    }
                 }, this).ConfigureAwait(false);
             }
             else
             {
                 FreeBuffer();
             }
-
-            Memory.Dispose();
         }
     }
 }

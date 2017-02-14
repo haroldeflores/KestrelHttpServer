@@ -2,8 +2,10 @@
 // Licensed under the Apache License, Version 2.0. See License.txt in the project root for license information.
 
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Net;
 using System.Net.Sockets;
 using System.Text;
 using System.Threading;
@@ -13,7 +15,10 @@ using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.Server.Kestrel;
 using Microsoft.AspNetCore.Server.Kestrel.Internal;
 using Microsoft.AspNetCore.Server.Kestrel.Internal.Http;
-using Microsoft.AspNetCore.Server.Kestrel.Internal.Infrastructure;
+using Microsoft.AspNetCore.Server.Kestrel.Internal.Networking;
+using Microsoft.AspNetCore.Server.KestrelTests.TestHelpers;
+using Microsoft.AspNetCore.Testing;
+using Microsoft.Extensions.Internal;
 using Xunit;
 
 namespace Microsoft.AspNetCore.Server.KestrelTests
@@ -23,116 +28,78 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
     /// </summary>
     public class EngineTests
     {
-        public static TheoryData<TestServiceContext> ConnectionFilterData
+        public static TheoryData<ListenOptions> ConnectionAdapterData => new TheoryData<ListenOptions>
         {
-            get
+            new ListenOptions(new IPEndPoint(IPAddress.Loopback, 0)),
+            new ListenOptions(new IPEndPoint(IPAddress.Loopback, 0))
             {
-                return new TheoryData<TestServiceContext>
-                {
-                    {
-                        new TestServiceContext()
-                    },
-                    {
-                        new TestServiceContext(new PassThroughConnectionFilter())
-                    }
-                };
+                ConnectionAdapters = { new PassThroughConnectionAdapter() }
             }
-        }
+        };
 
-        private async Task App(HttpContext httpContext)
+        [Fact]
+        public void EngineCanStartAndStop()
         {
-            var request = httpContext.Request;
-            var response = httpContext.Response;
-            while (true)
-            {
-                var buffer = new byte[8192];
-                var count = await request.Body.ReadAsync(buffer, 0, buffer.Length);
-                if (count == 0)
-                {
-                    break;
-                }
-                await response.Body.WriteAsync(buffer, 0, count);
-            }
-        }
-
-        private async Task AppChunked(HttpContext httpContext)
-        {
-            var request = httpContext.Request;
-            var response = httpContext.Response;
-            var data = new MemoryStream();
-            await request.Body.CopyToAsync(data);
-            var bytes = data.ToArray();
-
-            response.Headers["Content-Length"] = bytes.Length.ToString();
-            await response.Body.WriteAsync(bytes, 0, bytes.Length);
-        }
-
-        private Task EmptyApp(HttpContext httpContext)
-        {
-            return Task.FromResult<object>(null);
-        }
-
-        [Theory]
-        [MemberData(nameof(ConnectionFilterData))]
-        public void EngineCanStartAndStop(TestServiceContext testContext)
-        {
-            var engine = new KestrelEngine(testContext);
+            var engine = new KestrelEngine(new TestServiceContext());
             engine.Start(1);
             engine.Dispose();
         }
 
         [Theory]
-        [MemberData(nameof(ConnectionFilterData))]
-        public void ListenerCanCreateAndDispose(TestServiceContext testContext)
+        [MemberData(nameof(ConnectionAdapterData))]
+        public void ListenerCanCreateAndDispose(ListenOptions listenOptions)
         {
-            testContext.App = App;
+            var testContext = new TestServiceContext();
+            testContext.App = TestApp.EchoApp;
             var engine = new KestrelEngine(testContext);
             engine.Start(1);
-            var address = ServerAddress.FromUrl("http://127.0.0.1:0/");
-            var started = engine.CreateServer(address);
+            var started = engine.CreateServer(listenOptions);
             started.Dispose();
             engine.Dispose();
         }
 
         [Theory]
-        [MemberData(nameof(ConnectionFilterData))]
-        public void ConnectionCanReadAndWrite(TestServiceContext testContext)
+        [MemberData(nameof(ConnectionAdapterData))]
+        public void ConnectionCanReadAndWrite(ListenOptions listenOptions)
         {
-            testContext.App = App;
+            var testContext = new TestServiceContext();
+            testContext.App = TestApp.EchoApp;
             var engine = new KestrelEngine(testContext);
             engine.Start(1);
-            var address = ServerAddress.FromUrl("http://127.0.0.1:0/");
-            var started = engine.CreateServer(address);
+            var started = engine.CreateServer(listenOptions);
 
-            var socket = TestConnection.CreateConnectedLoopbackSocket(address.Port);
-            socket.Send(Encoding.ASCII.GetBytes("POST / HTTP/1.0\r\n\r\nHello World"));
-            socket.Shutdown(SocketShutdown.Send);
-            var buffer = new byte[8192];
-            while (true)
+            var socket = TestConnection.CreateConnectedLoopbackSocket(listenOptions.IPEndPoint.Port);
+            var data = "Hello World";
+            socket.Send(Encoding.ASCII.GetBytes($"POST / HTTP/1.0\r\nContent-Length: 11\r\n\r\n{data}"));
+            var buffer = new byte[data.Length];
+            var read = 0;
+            while (read < data.Length)
             {
-                var length = socket.Receive(buffer);
-                if (length == 0) { break; }
-                var text = Encoding.ASCII.GetString(buffer, 0, length);
+                read += socket.Receive(buffer, read, buffer.Length - read, SocketFlags.None);
             }
+            socket.Dispose();
             started.Dispose();
             engine.Dispose();
         }
 
-
         [Theory]
-        [MemberData(nameof(ConnectionFilterData))]
-        public async Task Http10RequestReceivesHttp11Response(TestServiceContext testContext)
+        [MemberData(nameof(ConnectionAdapterData))]
+        public async Task Http10RequestReceivesHttp11Response(ListenOptions listenOptions)
         {
-            using (var server = new TestServer(App, testContext))
+            var testContext = new TestServiceContext();
+
+            using (var server = new TestServer(TestApp.EchoApp, testContext, listenOptions))
             {
                 using (var connection = server.CreateConnection())
                 {
-                    await connection.SendEnd(
+                    await connection.Send(
                         "POST / HTTP/1.0",
+                        "Content-Length: 11",
                         "",
                         "Hello World");
                     await connection.ReceiveEnd(
                         "HTTP/1.1 200 OK",
+                        "Connection: close",
                         $"Date: {testContext.DateHeaderValue}",
                         "",
                         "Hello World");
@@ -140,20 +107,22 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
             }
         }
 
-
         [Theory]
-        [MemberData(nameof(ConnectionFilterData))]
-        public async Task Http11(TestServiceContext testContext)
+        [MemberData(nameof(ConnectionAdapterData))]
+        public async Task Http11(ListenOptions listenOptions)
         {
-            using (var server = new TestServer(AppChunked, testContext))
+            var testContext = new TestServiceContext();
+
+            using (var server = new TestServer(TestApp.EchoAppChunked, testContext, listenOptions))
             {
                 using (var connection = server.CreateConnection())
                 {
-                    await connection.SendEnd(
+                    await connection.Send(
                         "GET / HTTP/1.1",
                         "",
                         "GET / HTTP/1.1",
                         "Connection: close",
+                        "Content-Length: 7",
                         "",
                         "Goodbye");
                     await connection.ReceiveEnd(
@@ -172,9 +141,10 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
         }
 
         [Theory]
-        [MemberData(nameof(ConnectionFilterData))]
-        public async Task HeadersAndStreamsAreReused(TestServiceContext testContext)
+        [MemberData(nameof(ConnectionAdapterData))]
+        public async Task HeadersAndStreamsAreReused(ListenOptions listenOptions)
         {
+            var testContext = new TestServiceContext();
             var streamCount = 0;
             var requestHeadersCount = 0;
             var responseHeadersCount = 0;
@@ -184,7 +154,7 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
             IHeaderDictionary lastResponseHeaders = null;
 
             using (var server = new TestServer(
-                context =>
+                async context =>
                     {
                         if (context.Request.Body != lastStream)
                         {
@@ -201,7 +171,14 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
                             lastResponseHeaders = context.Response.Headers;
                             responseHeadersCount++;
                         }
-                        return context.Request.Body.CopyToAsync(context.Response.Body);
+
+                        var ms = new MemoryStream();
+                        await context.Request.Body.CopyToAsync(ms);
+                        var request = ms.ToArray();
+
+                        context.Response.ContentLength = request.Length;
+
+                        await context.Response.Body.WriteAsync(request, 0, request.Length);
                     },
                     testContext))
             {
@@ -210,7 +187,7 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
                 {
                     var requestData =
                         Enumerable.Repeat("GET / HTTP/1.1\r\n", loopCount)
-                            .Concat(new[] { "GET / HTTP/1.1\r\nConnection: close\r\n\r\nGoodbye" });
+                            .Concat(new[] { "GET / HTTP/1.1\r\nContent-Length: 7\r\nConnection: close\r\n\r\nGoodbye" });
 
                     var response = string.Join("\r\n", new string[] {
                         "HTTP/1.1 200 OK",
@@ -223,6 +200,7 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
                         "HTTP/1.1 200 OK",
                         "Connection: close",
                         $"Date: {testContext.DateHeaderValue}",
+                        "Content-Length: 7",
                         "",
                         "Goodbye"
                     });
@@ -231,7 +209,7 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
                         Enumerable.Repeat(response, loopCount)
                             .Concat(new[] { lastResponse });
 
-                    await connection.SendEnd(requestData.ToArray());
+                    await connection.Send(requestData.ToArray());
 
                     await connection.ReceiveEnd(responseData.ToArray());
                 }
@@ -243,20 +221,23 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
         }
 
         [Theory]
-        [MemberData(nameof(ConnectionFilterData))]
-        public async Task Http10ContentLength(TestServiceContext testContext)
+        [MemberData(nameof(ConnectionAdapterData))]
+        public async Task Http10ContentLength(ListenOptions listenOptions)
         {
-            using (var server = new TestServer(App, testContext))
+            var testContext = new TestServiceContext();
+
+            using (var server = new TestServer(TestApp.EchoApp, testContext, listenOptions))
             {
                 using (var connection = server.CreateConnection())
                 {
-                    await connection.SendEnd(
+                    await connection.Send(
                         "POST / HTTP/1.0",
                         "Content-Length: 11",
                         "",
                         "Hello World");
                     await connection.ReceiveEnd(
                         "HTTP/1.1 200 OK",
+                        "Connection: close",
                         $"Date: {testContext.DateHeaderValue}",
                         "",
                         "Hello World");
@@ -265,18 +246,21 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
         }
 
         [Theory]
-        [MemberData(nameof(ConnectionFilterData))]
-        public async Task Http10KeepAlive(TestServiceContext testContext)
+        [MemberData(nameof(ConnectionAdapterData))]
+        public async Task Http10KeepAlive(ListenOptions listenOptions)
         {
-            using (var server = new TestServer(AppChunked, testContext))
+            var testContext = new TestServiceContext();
+
+            using (var server = new TestServer(TestApp.EchoAppChunked, testContext, listenOptions))
             {
                 using (var connection = server.CreateConnection())
                 {
-                    await connection.SendEnd(
+                    await connection.Send(
                         "GET / HTTP/1.0",
                         "Connection: keep-alive",
                         "",
                         "POST / HTTP/1.0",
+                        "Content-Length: 7",
                         "",
                         "Goodbye");
                     await connection.Receive(
@@ -287,6 +271,7 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
                         "\r\n");
                     await connection.ReceiveEnd(
                         "HTTP/1.1 200 OK",
+                        "Connection: close",
                         $"Date: {testContext.DateHeaderValue}",
                         "Content-Length: 7",
                         "",
@@ -296,20 +281,22 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
         }
 
         [Theory]
-        [MemberData(nameof(ConnectionFilterData))]
-        public async Task Http10KeepAliveNotUsedIfResponseContentLengthNotSet(TestServiceContext testContext)
+        [MemberData(nameof(ConnectionAdapterData))]
+        public async Task Http10KeepAliveNotUsedIfResponseContentLengthNotSet(ListenOptions listenOptions)
         {
-            using (var server = new TestServer(App, testContext))
+            var testContext = new TestServiceContext();
+
+            using (var server = new TestServer(TestApp.EchoApp, testContext, listenOptions))
             {
                 using (var connection = server.CreateConnection())
                 {
-                    await connection.SendEnd(
+                    await connection.Send(
                         "GET / HTTP/1.0",
                         "Connection: keep-alive",
                         "",
                         "POST / HTTP/1.0",
-                        "Content-Length: 7",
                         "Connection: keep-alive",
+                        "Content-Length: 7",
                         "",
                         "Goodbye");
                     await connection.Receive(
@@ -320,6 +307,7 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
                         "\r\n");
                     await connection.ReceiveEnd(
                         "HTTP/1.1 200 OK",
+                        "Connection: close",
                         $"Date: {testContext.DateHeaderValue}",
                         "",
                         "Goodbye");
@@ -328,19 +316,22 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
         }
 
         [Theory]
-        [MemberData(nameof(ConnectionFilterData))]
-        public async Task Http10KeepAliveContentLength(TestServiceContext testContext)
+        [MemberData(nameof(ConnectionAdapterData))]
+        public async Task Http10KeepAliveContentLength(ListenOptions listenOptions)
         {
-            using (var server = new TestServer(AppChunked, testContext))
+            var testContext = new TestServiceContext();
+
+            using (var server = new TestServer(TestApp.EchoAppChunked, testContext, listenOptions))
             {
                 using (var connection = server.CreateConnection())
                 {
-                    await connection.SendEnd(
+                    await connection.Send(
                         "POST / HTTP/1.0",
                         "Content-Length: 11",
                         "Connection: keep-alive",
                         "",
                         "Hello WorldPOST / HTTP/1.0",
+                        "Content-Length: 7",
                         "",
                         "Goodbye");
                     await connection.Receive(
@@ -352,6 +343,7 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
                         "Hello World");
                     await connection.ReceiveEnd(
                         "HTTP/1.1 200 OK",
+                        "Connection: close",
                         $"Date: {testContext.DateHeaderValue}",
                         "Content-Length: 7",
                         "",
@@ -361,10 +353,12 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
         }
 
         [Theory]
-        [MemberData(nameof(ConnectionFilterData))]
-        public async Task Expect100ContinueForBody(TestServiceContext testContext)
+        [MemberData(nameof(ConnectionAdapterData))]
+        public async Task Expect100ContinueForBody(ListenOptions listenOptions)
         {
-            using (var server = new TestServer(AppChunked, testContext))
+            var testContext = new TestServiceContext();
+
+            using (var server = new TestServer(TestApp.EchoAppChunked, testContext, listenOptions))
             {
                 using (var connection = server.CreateConnection())
                 {
@@ -374,8 +368,11 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
                         "Connection: close",
                         "Content-Length: 11",
                         "\r\n");
-                    await connection.Receive("HTTP/1.1 100 Continue", "\r\n");
-                    await connection.SendEnd("Hello World");
+                    await connection.Receive(
+                        "HTTP/1.1 100 Continue",
+                        "",
+                        "");
+                    await connection.Send("Hello World");
                     await connection.Receive(
                         "HTTP/1.1 200 OK",
                         "Connection: close",
@@ -388,10 +385,12 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
         }
 
         [Theory]
-        [MemberData(nameof(ConnectionFilterData))]
-        public async Task DisconnectingClient(TestServiceContext testContext)
+        [MemberData(nameof(ConnectionAdapterData))]
+        public async Task DisconnectingClient(ListenOptions listenOptions)
         {
-            using (var server = new TestServer(App, testContext))
+            var testContext = new TestServiceContext();
+
+            using (var server = new TestServer(TestApp.EchoApp, testContext, listenOptions))
             {
                 var socket = TestConnection.CreateConnectedLoopbackSocket(server.Port);
                 await Task.Delay(200);
@@ -400,26 +399,32 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
                 await Task.Delay(200);
                 using (var connection = server.CreateConnection())
                 {
-                    await connection.SendEnd(
+                    await connection.Send(
                         "GET / HTTP/1.0",
-                        "\r\n");
+                        "",
+                        "");
                     await connection.ReceiveEnd(
                         "HTTP/1.1 200 OK",
+                        "Connection: close",
                         $"Date: {testContext.DateHeaderValue}",
-                        "\r\n");
+                        "Content-Length: 0",
+                        "",
+                        "");
                 }
             }
         }
 
         [Theory]
-        [MemberData(nameof(ConnectionFilterData))]
-        public async Task ZeroContentLengthSetAutomaticallyAfterNoWrites(TestServiceContext testContext)
+        [MemberData(nameof(ConnectionAdapterData))]
+        public async Task ZeroContentLengthSetAutomaticallyAfterNoWrites(ListenOptions listenOptions)
         {
-            using (var server = new TestServer(EmptyApp, testContext))
+            var testContext = new TestServiceContext();
+
+            using (var server = new TestServer(TestApp.EmptyApp, testContext, listenOptions))
             {
                 using (var connection = server.CreateConnection())
                 {
-                    await connection.SendEnd(
+                    await connection.Send(
                         "GET / HTTP/1.1",
                         "",
                         "GET / HTTP/1.0",
@@ -442,14 +447,19 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
         }
 
         [Theory]
-        [MemberData(nameof(ConnectionFilterData))]
-        public async Task ZeroContentLengthNotSetAutomaticallyForNonKeepAliveRequests(TestServiceContext testContext)
+        [MemberData(nameof(ConnectionAdapterData))]
+        public async Task ZeroContentLengthSetAutomaticallyForNonKeepAliveRequests(ListenOptions listenOptions)
         {
-            using (var server = new TestServer(EmptyApp, testContext))
+            var testContext = new TestServiceContext();
+
+            using (var server = new TestServer(async httpContext =>
+            {
+                Assert.Equal(0, await httpContext.Request.Body.ReadAsync(new byte[1], 0, 1).TimeoutAfter(TimeSpan.FromSeconds(10)));
+            }, testContext, listenOptions))
             {
                 using (var connection = server.CreateConnection())
                 {
-                    await connection.SendEnd(
+                    await connection.Send(
                         "GET / HTTP/1.1",
                         "Connection: close",
                         "",
@@ -458,19 +468,22 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
                         "HTTP/1.1 200 OK",
                         "Connection: close",
                         $"Date: {testContext.DateHeaderValue}",
+                        "Content-Length: 0",
                         "",
                         "");
                 }
 
                 using (var connection = server.CreateConnection())
                 {
-                    await connection.SendEnd(
+                    await connection.Send(
                         "GET / HTTP/1.0",
                         "",
                         "");
                     await connection.ReceiveEnd(
                         "HTTP/1.1 200 OK",
+                        "Connection: close",
                         $"Date: {testContext.DateHeaderValue}",
+                        "Content-Length: 0",
                         "",
                         "");
                 }
@@ -478,14 +491,16 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
         }
 
         [Theory]
-        [MemberData(nameof(ConnectionFilterData))]
-        public async Task ZeroContentLengthNotSetAutomaticallyForHeadRequests(TestServiceContext testContext)
+        [MemberData(nameof(ConnectionAdapterData))]
+        public async Task ZeroContentLengthNotSetAutomaticallyForHeadRequests(ListenOptions listenOptions)
         {
-            using (var server = new TestServer(EmptyApp, testContext))
+            var testContext = new TestServiceContext();
+
+            using (var server = new TestServer(TestApp.EmptyApp, testContext, listenOptions))
             {
                 using (var connection = server.CreateConnection())
                 {
-                    await connection.SendEnd(
+                    await connection.Send(
                         "HEAD / HTTP/1.1",
                         "",
                         "");
@@ -499,9 +514,11 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
         }
 
         [Theory]
-        [MemberData(nameof(ConnectionFilterData))]
-        public async Task ZeroContentLengthNotSetAutomaticallyForCertainStatusCodes(TestServiceContext testContext)
+        [MemberData(nameof(ConnectionAdapterData))]
+        public async Task ZeroContentLengthNotSetAutomaticallyForCertainStatusCodes(ListenOptions listenOptions)
         {
+            var testContext = new TestServiceContext();
+
             using (var server = new TestServer(async httpContext =>
             {
                 var request = httpContext.Request;
@@ -512,15 +529,12 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
                     var statusString = await reader.ReadLineAsync();
                     response.StatusCode = int.Parse(statusString);
                 }
-            }, testContext))
+            }, testContext, listenOptions))
             {
                 using (var connection = server.CreateConnection())
                 {
-                    await connection.SendEnd(
+                    await connection.Send(
                         "POST / HTTP/1.1",
-                        "Content-Length: 3",
-                        "",
-                        "101POST / HTTP/1.1",
                         "Content-Length: 3",
                         "",
                         "204POST / HTTP/1.1",
@@ -534,9 +548,6 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
                         "",
                         "200");
                     await connection.ReceiveEnd(
-                        "HTTP/1.1 101 Switching Protocols",
-                        $"Date: {testContext.DateHeaderValue}",
-                        "",
                         "HTTP/1.1 204 No Content",
                         $"Date: {testContext.DateHeaderValue}",
                         "",
@@ -556,9 +567,104 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
         }
 
         [Theory]
-        [MemberData(nameof(ConnectionFilterData))]
-        public async Task ThrowingResultsIn500Response(TestServiceContext testContext)
+        [MemberData(nameof(ConnectionAdapterData))]
+        public async Task ZeroContentLengthAssumedOnNonKeepAliveRequestsWithoutContentLengthOrTransferEncodingHeader(ListenOptions listenOptions)
         {
+            var testContext = new TestServiceContext();
+
+            using (var server = new TestServer(async httpContext =>
+            {
+                // This will hang if 0 content length is not assumed by the server
+                Assert.Equal(0, await httpContext.Request.Body.ReadAsync(new byte[1], 0, 1).TimeoutAfter(TimeSpan.FromSeconds(10)));
+            }, testContext, listenOptions))
+            {
+                using (var connection = server.CreateConnection())
+                {
+                    // Use Send instead of SendEnd to ensure the connection will remain open while
+                    // the app runs and reads 0 bytes from the body nonetheless. This checks that
+                    // https://github.com/aspnet/KestrelHttpServer/issues/1104 is not regressing.
+                    await connection.Send(
+                        "GET / HTTP/1.1",
+                        "Connection: close",
+                        "",
+                        "");
+                    await connection.ReceiveForcedEnd(
+                        "HTTP/1.1 200 OK",
+                        "Connection: close",
+                        $"Date: {testContext.DateHeaderValue}",
+                        "Content-Length: 0",
+                        "",
+                        "");
+                }
+
+                using (var connection = server.CreateConnection())
+                {
+                    await connection.Send(
+                        "GET / HTTP/1.0",
+                        "",
+                        "");
+                    await connection.ReceiveForcedEnd(
+                        "HTTP/1.1 200 OK",
+                        "Connection: close",
+                        $"Date: {testContext.DateHeaderValue}",
+                        "Content-Length: 0",
+                        "",
+                        "");
+                }
+            }
+        }
+
+        [Theory]
+        [MemberData(nameof(ConnectionAdapterData))]
+        public async Task ConnectionClosedAfter101Response(ListenOptions listenOptions)
+        {
+            var testContext = new TestServiceContext();
+
+            using (var server = new TestServer(async httpContext =>
+            {
+                var request = httpContext.Request;
+                var stream = await httpContext.Features.Get<IHttpUpgradeFeature>().UpgradeAsync();
+                var response = Encoding.ASCII.GetBytes("hello, world");
+                await stream.WriteAsync(response, 0, response.Length);
+            }, testContext, listenOptions))
+            {
+                using (var connection = server.CreateConnection())
+                {
+                    await connection.Send(
+                        "GET / HTTP/1.1",
+                        "",
+                        "");
+                    await connection.ReceiveForcedEnd(
+                        "HTTP/1.1 101 Switching Protocols",
+                        "Connection: Upgrade",
+                        $"Date: {testContext.DateHeaderValue}",
+                        "",
+                        "hello, world");
+                }
+
+                using (var connection = server.CreateConnection())
+                {
+                    await connection.Send(
+                        "GET / HTTP/1.0",
+                        "Connection: keep-alive",
+                        "",
+                        "");
+                    await connection.ReceiveForcedEnd(
+                        "HTTP/1.1 101 Switching Protocols",
+                        "Connection: Upgrade",
+                        $"Date: {testContext.DateHeaderValue}",
+                        "",
+                        "hello, world");
+                }
+            }
+        }
+
+        [Theory]
+        [MemberData(nameof(ConnectionAdapterData))]
+        public async Task ThrowingResultsIn500Response(ListenOptions listenOptions)
+        {
+            var testContext = new TestServiceContext();
+
             bool onStartingCalled = false;
 
             var testLogger = new TestApplicationErrorLogger();
@@ -570,50 +676,47 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
                 response.OnStarting(_ =>
                 {
                     onStartingCalled = true;
-                    return Task.FromResult<object>(null);
+                    return TaskCache.CompletedTask;
                 }, null);
 
                 // Anything added to the ResponseHeaders dictionary is ignored
                 response.Headers["Content-Length"] = "11";
                 throw new Exception();
-            }, testContext))
+            }, testContext, listenOptions))
             {
                 using (var connection = server.CreateConnection())
                 {
-                    await connection.SendEnd(
+                    await connection.Send(
                         "GET / HTTP/1.1",
                         "",
                         "GET / HTTP/1.1",
                         "Connection: close",
                         "",
                         "");
-                    await connection.Receive(
+                    await connection.ReceiveForcedEnd(
                         "HTTP/1.1 500 Internal Server Error",
-                        "");
-                    await connection.Receive(
                         $"Date: {testContext.DateHeaderValue}",
                         "Content-Length: 0",
                         "",
                         "HTTP/1.1 500 Internal Server Error",
-                        "");
-                    await connection.Receive("Connection: close",
-                        "");
-                    await connection.ReceiveEnd(
+                        "Connection: close",
                         $"Date: {testContext.DateHeaderValue}",
                         "Content-Length: 0",
                         "",
                         "");
-
-                    Assert.False(onStartingCalled);
-                    Assert.Equal(2, testLogger.ApplicationErrorsLogged);
                 }
             }
+
+            Assert.False(onStartingCalled);
+            Assert.Equal(2, testLogger.ApplicationErrorsLogged);
         }
 
         [Theory]
-        [MemberData(nameof(ConnectionFilterData))]
-        public async Task ThrowingAfterWritingKillsConnection(TestServiceContext testContext)
+        [MemberData(nameof(ConnectionAdapterData))]
+        public async Task ThrowingAfterWritingKillsConnection(ListenOptions listenOptions)
         {
+            var testContext = new TestServiceContext();
+
             bool onStartingCalled = false;
 
             var testLogger = new TestApplicationErrorLogger();
@@ -631,7 +734,7 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
                 response.Headers["Content-Length"] = new[] { "11" };
                 await response.Body.WriteAsync(Encoding.ASCII.GetBytes("Hello World"), 0, 11);
                 throw new Exception();
-            }, testContext))
+            }, testContext, listenOptions))
             {
                 using (var connection = server.CreateConnection())
                 {
@@ -645,17 +748,19 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
                         "Content-Length: 11",
                         "",
                         "Hello World");
-
-                    Assert.True(onStartingCalled);
-                    Assert.Equal(1, testLogger.ApplicationErrorsLogged);
                 }
             }
+
+            Assert.True(onStartingCalled);
+            Assert.Equal(1, testLogger.ApplicationErrorsLogged);
         }
 
         [Theory]
-        [MemberData(nameof(ConnectionFilterData))]
-        public async Task ThrowingAfterPartialWriteKillsConnection(TestServiceContext testContext)
+        [MemberData(nameof(ConnectionAdapterData))]
+        public async Task ThrowingAfterPartialWriteKillsConnection(ListenOptions listenOptions)
         {
+            var testContext = new TestServiceContext();
+
             bool onStartingCalled = false;
 
             var testLogger = new TestApplicationErrorLogger();
@@ -673,7 +778,7 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
                 response.Headers["Content-Length"] = new[] { "11" };
                 await response.Body.WriteAsync(Encoding.ASCII.GetBytes("Hello"), 0, 5);
                 throw new Exception();
-            }, testContext))
+            }, testContext, listenOptions))
             {
                 using (var connection = server.CreateConnection())
                 {
@@ -687,54 +792,27 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
                         "Content-Length: 11",
                         "",
                         "Hello");
-
-                    Assert.True(onStartingCalled);
-                    Assert.Equal(1, testLogger.ApplicationErrorsLogged);
                 }
             }
-        }
 
-        [Theory]
-        [MemberData(nameof(ConnectionFilterData))]
-        public async Task ConnectionClosesWhenFinReceived(TestServiceContext testContext)
+            Assert.True(onStartingCalled);
+            Assert.Equal(1, testLogger.ApplicationErrorsLogged);
+        }
+        
+        [MemberData(nameof(ConnectionAdapterData))]
+        public async Task ConnectionClosesWhenFinReceivedBeforeRequestCompletes(ListenOptions listenOptions)
         {
-            using (var server = new TestServer(AppChunked, testContext))
+            var testContext = new TestServiceContext();
+
+            using (var server = new TestServer(TestApp.EchoAppChunked, testContext, listenOptions))
             {
                 using (var connection = server.CreateConnection())
                 {
-                    await connection.SendEnd(
-                        "GET / HTTP/1.1",
-                        "",
-                        "Post / HTTP/1.1",
-                        "Content-Length: 7",
-                        "",
-                        "Goodbye");
-                    await connection.ReceiveEnd(
-                        "HTTP/1.1 200 OK",
-                        $"Date: {testContext.DateHeaderValue}",
-                        "Content-Length: 0",
-                        "",
-                        "HTTP/1.1 200 OK",
-                        $"Date: {testContext.DateHeaderValue}",
-                        "Content-Length: 7",
-                        "",
-                        "Goodbye");
-                }
-            }
-        }
-
-        [Theory]
-        [MemberData(nameof(ConnectionFilterData))]
-        public async Task ConnectionClosesWhenFinReceivedBeforeRequestCompletes(TestServiceContext testContext)
-        {
-            using (var server = new TestServer(AppChunked, testContext))
-            {
-                using (var connection = server.CreateConnection())
-                {
-                    await connection.SendEnd(
+                    await connection.Send(
                         "GET / HTTP/1.1",
                         "",
                         "POST / HTTP/1.1");
+                    connection.Shutdown(SocketShutdown.Send);
                     await connection.ReceiveForcedEnd(
                         "HTTP/1.1 200 OK",
                         $"Date: {testContext.DateHeaderValue}",
@@ -750,11 +828,12 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
 
                 using (var connection = server.CreateConnection())
                 {
-                    await connection.SendEnd(
+                    await connection.Send(
                         "GET / HTTP/1.1",
                         "",
                         "POST / HTTP/1.1",
                         "Content-Length: 7");
+                    connection.Shutdown(SocketShutdown.Send);
                     await connection.ReceiveForcedEnd(
                         "HTTP/1.1 200 OK",
                         $"Date: {testContext.DateHeaderValue}",
@@ -771,13 +850,13 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
         }
 
         [Theory]
-        [MemberData(nameof(ConnectionFilterData))]
-        public async Task ThrowingInOnStartingResultsInFailedWritesAnd500Response(TestServiceContext testContext)
+        [MemberData(nameof(ConnectionAdapterData))]
+        public async Task ThrowingInOnStartingResultsInFailedWritesAnd500Response(ListenOptions listenOptions)
         {
-            var onStartingCallCount1 = 0;
-            var onStartingCallCount2 = 0;
-            var failedWriteCount = 0;
+            var callback1Called = false;
+            var callback2CallCount = 0;
 
+            var testContext = new TestServiceContext();
             var testLogger = new TestApplicationErrorLogger();
             testContext.Log = new KestrelTrace(testLogger);
 
@@ -788,64 +867,53 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
                 var response = httpContext.Response;
                 response.OnStarting(_ =>
                 {
-                    onStartingCallCount1++;
+                    callback1Called = true;
                     throw onStartingException;
                 }, null);
                 response.OnStarting(_ =>
                 {
-                    onStartingCallCount2++;
+                    callback2CallCount++;
                     throw onStartingException;
                 }, null);
 
-                response.Headers["Content-Length"] = new[] { "11" };
-
-                var writeException = await Assert.ThrowsAsync<ObjectDisposedException>(async () =>
-                    await response.Body.WriteAsync(Encoding.ASCII.GetBytes("Hello World"), 0, 11));
-
+                var writeException = await Assert.ThrowsAsync<ObjectDisposedException>(async () => await response.Body.FlushAsync());
                 Assert.Same(onStartingException, writeException.InnerException);
-
-                failedWriteCount++;
-            }, testContext))
+            }, testContext, listenOptions))
             {
                 using (var connection = server.CreateConnection())
                 {
-                    await connection.SendEnd(
+                    await connection.Send(
                         "GET / HTTP/1.1",
                         "",
                         "GET / HTTP/1.1",
-                        "Connection: close",
                         "",
-                        "");
-                    await connection.Receive(
-                        "HTTP/1.1 500 Internal Server Error",
-                        "");
-                    await connection.Receive(
-                        $"Date: {testContext.DateHeaderValue}",
-                        "Content-Length: 0",
-                        "",
-                        "HTTP/1.1 500 Internal Server Error",
-                        "Connection: close",
                         "");
                     await connection.ReceiveEnd(
+                        "HTTP/1.1 500 Internal Server Error",
+                        $"Date: {testContext.DateHeaderValue}",
+                        "Content-Length: 0",
+                        "",
+                        "HTTP/1.1 500 Internal Server Error",
                         $"Date: {testContext.DateHeaderValue}",
                         "Content-Length: 0",
                         "",
                         "");
-
-
                 }
             }
 
-            Assert.Equal(2, onStartingCallCount1);
-            // The second OnStarting callback should not be called since the first failed.
-            Assert.Equal(0, onStartingCallCount2);
+            // The first registered OnStarting callback should have been called,
+            // since they are called LIFO order and the other one failed.
+            Assert.False(callback1Called);
+            Assert.Equal(2, callback2CallCount);
             Assert.Equal(2, testLogger.ApplicationErrorsLogged);
         }
 
         [Theory]
-        [MemberData(nameof(ConnectionFilterData))]
-        public async Task ThrowingInOnCompletedIsLoggedAndClosesConnection(TestServiceContext testContext)
+        [MemberData(nameof(ConnectionAdapterData))]
+        public async Task ThrowingInOnCompletedIsLoggedAndClosesConnection(ListenOptions listenOptions)
         {
+            var testContext = new TestServiceContext();
+
             var onCompletedCalled1 = false;
             var onCompletedCalled2 = false;
 
@@ -869,7 +937,7 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
                 response.Headers["Content-Length"] = new[] { "11" };
 
                 await response.Body.WriteAsync(Encoding.ASCII.GetBytes("Hello World"), 0, 11);
-            }, testContext))
+            }, testContext, listenOptions))
             {
                 using (var connection = server.CreateConnection())
                 {
@@ -893,9 +961,11 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
         }
 
         [Theory]
-        [MemberData(nameof(ConnectionFilterData))]
-        public async Task RequestsCanBeAbortedMidRead(TestServiceContext testContext)
+        [MemberData(nameof(ConnectionAdapterData))]
+        public async Task RequestsCanBeAbortedMidRead(ListenOptions listenOptions)
         {
+            var testContext = new TestServiceContext();
+
             var readTcs = new TaskCompletionSource<object>();
             var registrationTcs = new TaskCompletionSource<int>();
             var requestId = 0;
@@ -934,7 +1004,7 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
 
                     readTcs.SetException(new Exception("This shouldn't be reached."));
                 }
-            }, testContext))
+            }, testContext, listenOptions))
             {
                 using (var connection = server.CreateConnection())
                 {
@@ -964,10 +1034,11 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
             Assert.Equal(2, abortedRequestId);
         }
 
-        [Theory]
-        [MemberData(nameof(ConnectionFilterData))]
-        public async Task FailedWritesResultInAbortedRequest(TestServiceContext testContext)
+        [MemberData(nameof(ConnectionAdapterData))]
+        public async Task FailedWritesResultInAbortedRequest(ListenOptions listenOptions)
         {
+            var testContext = new TestServiceContext();
+
             // This should match _maxBytesPreCompleted in SocketOutput
             var maxBytesPreCompleted = 65536;
             // Ensure string is long enough to disable write-behind buffering
@@ -1004,7 +1075,7 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
                 }
 
                 writeTcs.SetException(new Exception("This shouldn't be reached."));
-            }, testContext))
+            }, testContext, listenOptions))
             {
                 using (var connection = server.CreateConnection())
                 {
@@ -1026,9 +1097,11 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
         }
 
         [Theory]
-        [MemberData(nameof(ConnectionFilterData))]
-        public async Task NoErrorsLoggedWhenServerEndsConnectionBeforeClient(TestServiceContext testContext)
+        [MemberData(nameof(ConnectionAdapterData))]
+        public async Task NoErrorsLoggedWhenServerEndsConnectionBeforeClient(ListenOptions listenOptions)
         {
+            var testContext = new TestServiceContext();
+
             var testLogger = new TestApplicationErrorLogger();
             testContext.Log = new KestrelTrace(testLogger);
 
@@ -1037,7 +1110,7 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
                 var response = httpContext.Response;
                 response.Headers["Content-Length"] = new[] { "11" };
                 await response.Body.WriteAsync(Encoding.ASCII.GetBytes("Hello World"), 0, 11);
-            }, testContext))
+            }, testContext, listenOptions))
             {
                 using (var connection = server.CreateConnection())
                 {
@@ -1047,6 +1120,7 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
                         "");
                     await connection.ReceiveForcedEnd(
                         "HTTP/1.1 200 OK",
+                        "Connection: close",
                         $"Date: {testContext.DateHeaderValue}",
                         "Content-Length: 11",
                         "",
@@ -1058,14 +1132,16 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
         }
 
         [Theory]
-        [MemberData(nameof(ConnectionFilterData))]
-        public async Task NoResponseSentWhenConnectionIsClosedByServerBeforeClientFinishesSendingRequest(TestServiceContext testContext)
+        [MemberData(nameof(ConnectionAdapterData))]
+        public async Task NoResponseSentWhenConnectionIsClosedByServerBeforeClientFinishesSendingRequest(ListenOptions listenOptions)
         {
+            var testContext = new TestServiceContext();
+
             using (var server = new TestServer(httpContext =>
             {
                 httpContext.Abort();
-                return TaskUtilities.CompletedTask;
-            }, testContext))
+                return TaskCache.CompletedTask;
+            }, testContext, listenOptions))
             {
                 using (var connection = server.CreateConnection())
                 {
@@ -1080,9 +1156,11 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
         }
 
         [Theory]
-        [MemberData(nameof(ConnectionFilterData))]
-        public async Task RequestHeadersAreResetOnEachRequest(TestServiceContext testContext)
+        [MemberData(nameof(ConnectionAdapterData))]
+        public async Task RequestHeadersAreResetOnEachRequest(ListenOptions listenOptions)
         {
+            var testContext = new TestServiceContext();
+
             IHeaderDictionary originalRequestHeaders = null;
             var firstRequest = true;
 
@@ -1101,12 +1179,12 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
                     Assert.Same(originalRequestHeaders, requestFeature.Headers);
                 }
 
-                return TaskUtilities.CompletedTask;
-            }, testContext))
+                return TaskCache.CompletedTask;
+            }, testContext, listenOptions))
             {
                 using (var connection = server.CreateConnection())
                 {
-                    await connection.SendEnd(
+                    await connection.Send(
                         "GET / HTTP/1.1",
                         "",
                         "GET / HTTP/1.1",
@@ -1127,9 +1205,11 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
         }
 
         [Theory]
-        [MemberData(nameof(ConnectionFilterData))]
-        public async Task ResponseHeadersAreResetOnEachRequest(TestServiceContext testContext)
+        [MemberData(nameof(ConnectionAdapterData))]
+        public async Task ResponseHeadersAreResetOnEachRequest(ListenOptions listenOptions)
         {
+            var testContext = new TestServiceContext();
+
             IHeaderDictionary originalResponseHeaders = null;
             var firstRequest = true;
 
@@ -1148,12 +1228,12 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
                     Assert.Same(originalResponseHeaders, responseFeature.Headers);
                 }
 
-                return TaskUtilities.CompletedTask;
-            }, testContext))
+                return TaskCache.CompletedTask;
+            }, testContext, listenOptions))
             {
                 using (var connection = server.CreateConnection())
                 {
-                    await connection.SendEnd(
+                    await connection.Send(
                         "GET / HTTP/1.1",
                         "",
                         "GET / HTTP/1.1",
@@ -1181,22 +1261,164 @@ namespace Microsoft.AspNetCore.Server.KestrelTests
             using (var server = new TestServer(async httpContext =>
             {
                 var path = httpContext.Request.Path.Value;
-                httpContext.Response.Headers["Content-Length"] = new[] {path.Length.ToString() };
+                httpContext.Response.Headers["Content-Length"] = new[] { path.Length.ToString() };
                 await httpContext.Response.WriteAsync(path);
             }))
             {
                 using (var connection = server.CreateConnection())
                 {
-                    await connection.SendEnd(
+                    await connection.Send(
                         $"GET {inputPath} HTTP/1.1",
                         "",
                         "");
                     await connection.ReceiveEnd(
                         "HTTP/1.1 200 OK",
-                        $"Date: {connection.Server.Context.DateHeaderValue}",
+                        $"Date: {server.Context.DateHeaderValue}",
                         $"Content-Length: {expectedPath.Length.ToString()}",
                         "",
                         $"{expectedPath}");
+                }
+            }
+        }
+
+        [Theory]
+        [MemberData(nameof(ConnectionAdapterData))]
+        public async Task OnStartingCallbacksAreCalledInLastInFirstOutOrder(ListenOptions listenOptions)
+        {
+            const string response = "hello, world";
+
+            var testContext = new TestServiceContext();
+
+            var callOrder = new Stack<int>();
+            var onStartingTcs = new TaskCompletionSource<object>();
+
+            using (var server = new TestServer(async context =>
+            {
+                context.Response.OnStarting(_ =>
+                {
+                    callOrder.Push(1);
+                    onStartingTcs.SetResult(null);
+                    return TaskCache.CompletedTask;
+                }, null);
+                context.Response.OnStarting(_ =>
+                {
+                    callOrder.Push(2);
+                    return TaskCache.CompletedTask;
+                }, null);
+
+                context.Response.ContentLength = response.Length;
+                await context.Response.WriteAsync(response);
+            }, testContext, listenOptions))
+            {
+                using (var connection = server.CreateConnection())
+                {
+                    await connection.Send(
+                        "GET / HTTP/1.1",
+                        "",
+                        "");
+                    await connection.ReceiveEnd(
+                        "HTTP/1.1 200 OK",
+                        $"Date: {testContext.DateHeaderValue}",
+                        $"Content-Length: {response.Length}",
+                        "",
+                        "hello, world");
+
+                    // Wait for all callbacks to be called.
+                    await onStartingTcs.Task.TimeoutAfter(TimeSpan.FromSeconds(10));
+                }
+            }
+
+            Assert.Equal(1, callOrder.Pop());
+            Assert.Equal(2, callOrder.Pop());
+        }
+
+        [Theory]
+        [MemberData(nameof(ConnectionAdapterData))]
+        public async Task OnCompletedCallbacksAreCalledInLastInFirstOutOrder(ListenOptions listenOptions)
+        {
+            const string response = "hello, world";
+
+            var testContext = new TestServiceContext();
+
+            var callOrder = new Stack<int>();
+            var onCompletedTcs = new TaskCompletionSource<object>();
+
+            using (var server = new TestServer(async context =>
+            {
+                context.Response.OnCompleted(_ =>
+                {
+                    callOrder.Push(1);
+                    onCompletedTcs.SetResult(null);
+                    return TaskCache.CompletedTask;
+                }, null);
+                context.Response.OnCompleted(_ =>
+                {
+                    callOrder.Push(2);
+                    return TaskCache.CompletedTask;
+                }, null);
+
+                context.Response.ContentLength = response.Length;
+                await context.Response.WriteAsync(response);
+            }, testContext, listenOptions))
+            {
+                using (var connection = server.CreateConnection())
+                {
+                    await connection.Send(
+                        "GET / HTTP/1.1",
+                        "",
+                        "");
+                    await connection.ReceiveEnd(
+                        "HTTP/1.1 200 OK",
+                        $"Date: {testContext.DateHeaderValue}",
+                        $"Content-Length: {response.Length}",
+                        "",
+                        "hello, world");
+
+                    // Wait for all callbacks to be called.
+                    await onCompletedTcs.Task.TimeoutAfter(TimeSpan.FromSeconds(10));
+                }
+            }
+
+            Assert.Equal(1, callOrder.Pop());
+            Assert.Equal(2, callOrder.Pop());
+        }
+
+        [Theory]
+        [MemberData(nameof(ConnectionAdapterData))]
+        public async Task UpgradeRequestIsNotKeptAliveOrChunked(ListenOptions listenOptions)
+        {
+            const string message = "Hello World";
+
+            var testContext = new TestServiceContext();
+
+            using (var server = new TestServer(async context =>
+            {
+                var upgradeFeature = context.Features.Get<IHttpUpgradeFeature>();
+                var duplexStream = await upgradeFeature.UpgradeAsync();
+
+                var buffer = new byte[message.Length];
+                var read = 0;
+                while (read < message.Length)
+                {
+                    read += await duplexStream.ReadAsync(buffer, read, buffer.Length - read).TimeoutAfter(TimeSpan.FromSeconds(10));
+                }
+
+                await duplexStream.WriteAsync(buffer, 0, read);
+            }, testContext, listenOptions))
+            {
+                using (var connection = server.CreateConnection())
+                {
+                    await connection.Send(
+                        "GET / HTTP/1.1",
+                        "Connection: Upgrade",
+                        "",
+                        message);
+                    await connection.ReceiveForcedEnd(
+                        "HTTP/1.1 101 Switching Protocols",
+                        "Connection: Upgrade",
+                        $"Date: {testContext.DateHeaderValue}",
+                        "",
+                        message);
                 }
             }
         }
