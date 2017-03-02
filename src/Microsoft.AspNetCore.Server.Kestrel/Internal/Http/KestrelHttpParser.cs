@@ -32,20 +32,31 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
             examined = buffer.End;
 
             var start = buffer.Start;
-            if (ReadCursorOperations.Seek(start, buffer.End, out var end, ByteLF) == -1)
+            ReadCursor end;
+            if (ReadCursorOperations.Seek(start, buffer.End, out end, ByteLF) == -1)
             {
                 return false;
             }
+
+            const int stackAllocLimit = 512;
 
             // Move 1 byte past the \n
             end = buffer.Move(end, 1);
             var startLineBuffer = buffer.Slice(start, end);
 
             Span<byte> span;
+
             if (startLineBuffer.IsSingleSpan)
             {
                 // No copies, directly use the one and only span
                 span = startLineBuffer.First.Span;
+            }
+            else if (startLineBuffer.Length < stackAllocLimit)
+            {
+                // Multiple buffers and < stackAllocLimit, copy into a stack buffer
+                byte* stackBuffer = stackalloc byte[startLineBuffer.Length];
+                span = new Span<byte>(stackBuffer, startLineBuffer.Length);
+                startLineBuffer.CopyTo(span);
             }
             else
             {
@@ -61,32 +72,36 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
             var versionStart = -1;
 
             HttpVersion httpVersion = HttpVersion.Unknown;
-            HttpMethod method;
+            HttpMethod method = HttpMethod.Custom;
             Span<byte> customMethod;
-            int i = 0;
-            var length = span.Length;
-            var done = false;
+            var state = StartLineState.KnownMethod;
 
+            int i;
             fixed (byte* data = &span.DangerousGetPinnableReference())
             {
-                switch (StartLineState.KnownMethod)
+                var length = span.Length;
+                for (i = 0; i < length; i++)
                 {
-                    case StartLineState.KnownMethod:
-                        if (span.GetKnownMethod(out method, out var methodLength))
-                        {
-                            // Update the index, current char, state and jump directly
-                            // to the next state
-                            i += methodLength + 1;
+                    var ch = data[i];
 
-                            goto case StartLineState.Path;
-                        }
-                        goto case StartLineState.UnknownMethod;
+                    switch (state)
+                    {
+                        case StartLineState.KnownMethod:
+                            if (span.GetKnownMethod(out method, out var methodLength))
+                            {
+                                // Update the index, current char, state and jump directly
+                                // to the next state
+                                i += methodLength + 1;
+                                ch = data[i];
+                                state = StartLineState.Path;
 
-                    case StartLineState.UnknownMethod:
-                        for (; i < length; i++)
-                        {
-                            var ch = data[i];
+                                goto case StartLineState.Path;
+                            }
 
+                            state = StartLineState.UnknownMethod;
+                            goto case StartLineState.UnknownMethod;
+
+                        case StartLineState.UnknownMethod:
                             if (ch == ByteSpace)
                             {
                                 customMethod = span.Slice(0, i);
@@ -95,23 +110,16 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
                                 {
                                     RejectRequestLine(span);
                                 }
-                                // Consume space
-                                i++;
 
-                                goto case StartLineState.Path;
+                                state = StartLineState.Path;
                             }
-
-                            if (!IsValidTokenChar((char)ch))
+                            else if (!IsValidTokenChar((char)ch))
                             {
                                 RejectRequestLine(span);
                             }
-                        }
 
-                        break;
-                    case StartLineState.Path:
-                        for (; i < length; i++)
-                        {
-                            var ch = data[i];
+                            break;
+                        case StartLineState.Path:
                             if (ch == ByteSpace)
                             {
                                 pathEnd = i;
@@ -125,10 +133,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
                                 // No query string found
                                 queryStart = queryEnd = i;
 
-                                // Consume space
-                                i++;
-
-                                goto case StartLineState.KnownVersion;
+                                state = StartLineState.KnownVersion;
                             }
                             else if (ch == ByteQuestionMark)
                             {
@@ -141,7 +146,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
                                 }
 
                                 queryStart = i;
-                                goto case StartLineState.QueryString;
+                                state = StartLineState.QueryString;
                             }
                             else if (ch == BytePercentage)
                             {
@@ -155,42 +160,35 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
                             {
                                 pathStart = i;
                             }
-                        }
-                        break;
-                    case StartLineState.QueryString:
-                        for (; i < length; i++)
-                        {
-                            var ch = data[i];
+                            break;
+
+                        case StartLineState.QueryString:
                             if (ch == ByteSpace)
                             {
                                 queryEnd = i;
+                                state = StartLineState.KnownVersion;
 
-                                // Consume space
-                                i++;
-
-                                goto case StartLineState.KnownVersion;
                             }
-                        }
-                        break;
-                    case StartLineState.KnownVersion:
-                        // REVIEW: We don't *need* to slice here but it makes the API
-                        // nicer, slicing should be free :)
-                        if (span.Slice(i).GetKnownVersion(out httpVersion, out var versionLenght))
-                        {
-                            // Update the index, current char, state and jump directly
-                            // to the next state
-                            i += versionLenght + 1;
-                            goto case StartLineState.NewLine;
-                        }
+                            break;
+                        case StartLineState.KnownVersion:
+                            // REVIEW: We don't *need* to slice here but it makes the API
+                            // nicer, slicing should be free :)
+                            if (span.Slice(i).GetKnownVersion(out httpVersion, out var versionLenght))
+                            {
+                                // Update the index, current char, state and jump directly
+                                // to the next state
+                                i += versionLenght + 1;
+                                ch = data[i];
+                                state = StartLineState.NewLine;
 
-                        versionStart = i;
+                                goto case StartLineState.NewLine;
+                            }
 
-                        goto case StartLineState.UnknownVersion;
+                            versionStart = i;
+                            state = StartLineState.UnknownVersion;
+                            goto case StartLineState.UnknownVersion;
 
-                    case StartLineState.UnknownVersion:
-                        for (; i < length; i++)
-                        {
-                            var ch = data[i];
+                        case StartLineState.UnknownVersion:
                             if (ch == ByteCR)
                             {
                                 var versionSpan = span.Slice(versionStart, i - versionStart);
@@ -201,27 +199,25 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
                                 }
                                 else
                                 {
-                                    RejectRequest(RequestRejectionReason.UnrecognizedHTTPVersion,
-                                        versionSpan.GetAsciiStringEscaped(32));
+                                    RejectRequest(RequestRejectionReason.UnrecognizedHTTPVersion, versionSpan.GetAsciiStringEscaped(32));
                                 }
                             }
-                        }
-                        break;
-                    case StartLineState.NewLine:
-                        if (data[i] != ByteLF)
-                        {
-                            RejectRequestLine(span);
-                        }
-                        i++;
+                            break;
+                        case StartLineState.NewLine:
+                            if (ch != ByteLF)
+                            {
+                                RejectRequestLine(span);
+                            }
 
-                        goto case StartLineState.Complete;
-                    case StartLineState.Complete:
-                        done = true;
-                        break;
+                            state = StartLineState.Complete;
+                            break;
+                        case StartLineState.Complete:
+                            break;
+                    }
                 }
             }
 
-            if (!done)
+            if (state != StartLineState.Complete)
             {
                 RejectRequestLine(span);
             }
@@ -231,8 +227,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
             var query = span.Slice(queryStart, queryEnd - queryStart);
 
             handler.OnStartLine(method, httpVersion, targetBuffer, pathBuffer, query, customMethod);
-
-            consumed = end;
+            consumed = buffer.Move(start, i);
             examined = consumed;
             return true;
         }
@@ -287,6 +282,8 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
                     return false;
                 }
 
+                const int stackAllocLimit = 512;
+
                 if (lineEnd != bufferEnd)
                 {
                     lineEnd = buffer.Move(lineEnd, 1);
@@ -300,6 +297,13 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
                     // No copies, directly use the one and only span
                     span = headerBuffer.First.Span;
                 }
+                else if (headerBuffer.Length < stackAllocLimit)
+                {
+                    // Multiple buffers and < stackAllocLimit, copy into a stack buffer
+                    byte* stackBuffer = stackalloc byte[headerBuffer.Length];
+                    span = new Span<byte>(stackBuffer, headerBuffer.Length);
+                    headerBuffer.CopyTo(span);
+                }
                 else
                 {
                     // We're not a single span here but we can use pooled arrays to avoid allocations in the rare case
@@ -307,6 +311,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
                     headerBuffer.CopyTo(span);
                 }
 
+                var state = HeaderState.Name;
                 var nameStart = 0;
                 var nameEnd = -1;
                 var valueStart = -1;
@@ -315,43 +320,33 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
                 var previouslyWhitespace = false;
                 var headerLineLength = span.Length;
 
-                int i = 0;
-                var length = span.Length;
-                bool done = false;
                 fixed (byte* data = &span.DangerousGetPinnableReference())
                 {
-                    switch (HeaderState.Name)
+                    for (var i = 0; i < headerLineLength; i++)
                     {
-                        case HeaderState.Name:
-                            for (; i < length; i++)
-                            {
-                                var ch = data[i];
+                        var ch = data[i];
+
+                        switch (state)
+                        {
+                            case HeaderState.Name:
                                 if (ch == ByteColon)
                                 {
                                     if (nameHasWhitespace)
                                     {
                                         RejectRequest(RequestRejectionReason.WhitespaceIsNotAllowedInHeaderName);
                                     }
+
+                                    state = HeaderState.Whitespace;
                                     nameEnd = i;
-
-                                    // Consume space
-                                    i++;
-
-                                    goto case HeaderState.Whitespace;
                                 }
 
                                 if (ch == ByteSpace || ch == ByteTab)
                                 {
                                     nameHasWhitespace = true;
                                 }
-                            }
-                            RejectRequest(RequestRejectionReason.NoColonCharacterFoundInHeaderLine);
-
-                            break;
-                        case HeaderState.Whitespace:
-                            for (; i < length; i++)
+                                break;
+                            case HeaderState.Whitespace:
                             {
-                                var ch = data[i];
                                 var whitespace = ch == ByteTab || ch == ByteSpace || ch == ByteCR;
 
                                 if (!whitespace)
@@ -359,23 +354,18 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
                                     // Mark the first non whitespace char as the start of the
                                     // header value and change the state to expect to the header value
                                     valueStart = i;
-
-                                    goto case HeaderState.ExpectValue;
+                                    state = HeaderState.ExpectValue;
                                 }
                                 // If we see a CR then jump to the next state directly
                                 else if (ch == ByteCR)
                                 {
+                                    state = HeaderState.ExpectValue;
                                     goto case HeaderState.ExpectValue;
                                 }
                             }
-
-                            RejectRequest(RequestRejectionReason.MissingCRInHeaderLine);
-
-                            break;
-                        case HeaderState.ExpectValue:
-                            for (; i < length; i++)
+                                break;
+                            case HeaderState.ExpectValue:
                             {
-                                var ch = data[i];
                                 var whitespace = ch == ByteTab || ch == ByteSpace;
 
                                 if (whitespace)
@@ -402,10 +392,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
                                         valueStart = valueEnd;
                                     }
 
-                                    // Consume space
-                                    i++;
-
-                                    goto case HeaderState.ExpectNewLine;
+                                    state = HeaderState.ExpectNewLine;
                                 }
                                 else
                                 {
@@ -415,21 +402,32 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
 
                                 previouslyWhitespace = whitespace;
                             }
-                            RejectRequest(RequestRejectionReason.MissingCRInHeaderLine);
-                            break;
-                        case HeaderState.ExpectNewLine:
-                            if (data[i] != ByteLF)
-                            {
-                                RejectRequest(RequestRejectionReason.HeaderValueMustNotContainCR);
-                            }
-                            goto case HeaderState.Complete;
-                        case HeaderState.Complete:
-                            done = true;
-                            break;
+                                break;
+                            case HeaderState.ExpectNewLine:
+                                if (ch != ByteLF)
+                                {
+                                    RejectRequest(RequestRejectionReason.HeaderValueMustNotContainCR);
+                                }
+
+                                state = HeaderState.Complete;
+                                break;
+                            default:
+                                break;
+                        }
                     }
                 }
 
-                if (!done)
+                if (state == HeaderState.Name)
+                {
+                    RejectRequest(RequestRejectionReason.NoColonCharacterFoundInHeaderLine);
+                }
+
+                if (state == HeaderState.ExpectValue || state == HeaderState.Whitespace)
+                {
+                    RejectRequest(RequestRejectionReason.MissingCRInHeaderLine);
+                }
+
+                if (state != HeaderState.Complete)
                 {
                     return false;
                 }
@@ -529,7 +527,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Http
 
         public void Reset()
         {
-
+            
         }
 
         private enum HeaderState
