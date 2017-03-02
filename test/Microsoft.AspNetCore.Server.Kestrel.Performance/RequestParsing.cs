@@ -143,7 +143,9 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Performance
 
                 Frame.Reset();
 
-                if (!Frame.TakeStartLine(readableBuffer, out var consumed, out var examined))
+                ReadCursor consumed;
+                ReadCursor examined;
+                if (!Frame.TakeStartLine(readableBuffer, out consumed, out examined))
                 {
                     ThrowInvalidStartLine();
                 }
