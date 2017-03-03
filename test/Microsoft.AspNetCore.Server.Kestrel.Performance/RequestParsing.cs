@@ -6,12 +6,8 @@ using System.IO.Pipelines;
 using System.Linq;
 using System.Text;
 using BenchmarkDotNet.Attributes;
-using Microsoft.AspNetCore.Server.Kestrel.Internal;
 using Microsoft.AspNetCore.Server.Kestrel.Internal.Http;
-using Microsoft.AspNetCore.Server.Kestrel.Internal.Infrastructure;
 using Microsoft.AspNetCore.Testing;
-using MemoryPool = Microsoft.AspNetCore.Server.Kestrel.Internal.Infrastructure.MemoryPool;
-using RequestLineStatus = Microsoft.AspNetCore.Server.Kestrel.Internal.Http.Frame.RequestLineStatus;
 
 namespace Microsoft.AspNetCore.Server.Kestrel.Performance
 {
@@ -22,11 +18,6 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Performance
         private const int Pipelining = 16;
 
         private const string plaintextRequest = "GET /plaintext HTTP/1.1\r\nHost: www.example.com\r\n\r\n";
-
-        private const string plaintextTechEmpower = "GET /plaintext HTTP/1.1\r\n" +
-            "Host: localhost\r\n" +
-            "Accept: text/plain,text/html;q=0.9,application/xhtml+xml;q=0.9,application/xml;q=0.8,*/*;q=0.7\r\n" +
-            "Connection: keep-alive\r\n\r\n";
 
         private const string liveaspnetRequest = "GET https://live.asp.net/ HTTP/1.1\r\n" +
             "Host: live.asp.net\r\n" +
@@ -56,8 +47,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Performance
 
         private static readonly byte[] _plaintextPipelinedRequests = Encoding.ASCII.GetBytes(string.Concat(Enumerable.Repeat(plaintextRequest, Pipelining)));
         private static readonly byte[] _plaintextRequest = Encoding.ASCII.GetBytes(plaintextRequest);
-        private static readonly byte[] _plaintextTechEmpower = Encoding.ASCII.GetBytes(plaintextTechEmpower);
-        
+
         private static readonly byte[] _liveaspnentPipelinedRequests = Encoding.ASCII.GetBytes(string.Concat(Enumerable.Repeat(liveaspnetRequest, Pipelining)));
         private static readonly byte[] _liveaspnentRequest = Encoding.ASCII.GetBytes(liveaspnetRequest);
 
@@ -73,15 +63,6 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Performance
             for (var i = 0; i < InnerLoopCount; i++)
             {
                 InsertData(_plaintextRequest);
-                ParseData();
-            }
-        }
-
-        [Benchmark(OperationsPerInvoke = InnerLoopCount)]
-        public void ParsePlaintextTechEmpower()
-        {
-            for (var i = 0; i < InnerLoopCount; i++) {
-                InsertData(_plaintextTechEmpower);
                 ParseData();
             }
         }
@@ -158,9 +139,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Performance
 
                 Frame.Reset();
 
-                ReadCursor consumed;
-                ReadCursor examined;
-                if (!Frame.TakeStartLine(readableBuffer, out consumed, out examined))
+                if (!Frame.TakeStartLine(readableBuffer, out var consumed, out var examined))
                 {
                     ThrowInvalidStartLine();
                 }
@@ -171,7 +150,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Performance
 
                 Frame.InitializeHeaders();
 
-                if (!Frame.TakeMessageHeaders(readableBuffer, (FrameRequestHeaders)Frame.RequestHeaders, out consumed, out examined))
+                if (!Frame.TakeMessageHeaders(readableBuffer, out consumed, out examined))
                 {
                     ThrowInvalidMessageHeaders();
                 }
