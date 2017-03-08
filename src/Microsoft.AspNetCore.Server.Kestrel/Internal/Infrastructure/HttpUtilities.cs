@@ -5,49 +5,59 @@ using System;
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using System.Text;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Server.Kestrel.Internal.Http;
 
 namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Infrastructure
 {
-    public static partial class HttpUtilities
+    public static class HttpUtilities
     {
         public const string Http10Version = "HTTP/1.0";
         public const string Http11Version = "HTTP/1.1";
-        private const uint _httpGetMethodInt = 542393671; // retun of GetAsciiStringAsInt("GET "); const results in better codegen
 
+        // readonly primitive statics can be Jit'd to consts https://github.com/dotnet/coreclr/issues/1079
+        private readonly static ulong _httpConnectMethodLong = GetAsciiStringAsLong("CONNECT ");
+        private readonly static ulong _httpDeleteMethodLong = GetAsciiStringAsLong("DELETE \0");
+        private const uint _httpGetMethodInt = 542393671; // retun of GetAsciiStringAsInt("GET "); const results in better codegen
+        private readonly static ulong _httpHeadMethodLong = GetAsciiStringAsLong("HEAD \0\0\0");
+        private readonly static ulong _httpPatchMethodLong = GetAsciiStringAsLong("PATCH \0\0");
+        private readonly static ulong _httpPostMethodLong = GetAsciiStringAsLong("POST \0\0\0");
+        private readonly static ulong _httpPutMethodLong = GetAsciiStringAsLong("PUT \0\0\0\0");
+        private readonly static ulong _httpOptionsMethodLong = GetAsciiStringAsLong("OPTIONS ");
+        private readonly static ulong _httpTraceMethodLong = GetAsciiStringAsLong("TRACE \0\0");
 
         private const ulong _http10VersionLong = 3471766442030158920; // GetAsciiStringAsLong("HTTP/1.0"); const results in better codegen
         private const ulong _http11VersionLong = 3543824036068086856; // GetAsciiStringAsLong("HTTP/1.1"); const results in better codegen
 
+        private readonly static ulong _mask8Chars = GetMaskAsLong(new byte[] { 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff });
+        private readonly static ulong _mask7Chars = GetMaskAsLong(new byte[] { 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x00 });
+        private readonly static ulong _mask6Chars = GetMaskAsLong(new byte[] { 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x00, 0x00 });
+        private readonly static ulong _mask5Chars = GetMaskAsLong(new byte[] { 0xff, 0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00 });
+        private readonly static ulong _mask4Chars = GetMaskAsLong(new byte[] { 0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00 });
 
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static void SetKnownMethod(ulong mask, ulong knownMethodUlong, HttpMethod knownMethod, int length)
+        private readonly static Tuple<ulong, ulong, HttpMethod, int>[] _knownMethods = new Tuple<ulong, ulong, HttpMethod, int>[8];
+
+        private readonly static string[] _methodNames = new string[9];
+
+        static HttpUtilities()
         {
-            _knownMethods[GetKnownMethodIndex(knownMethodUlong)] = new Tuple<ulong, ulong, HttpMethod, int, bool>(mask, knownMethodUlong, knownMethod, length, true);
-        }
-
-        private unsafe static ulong GetMaskAsLong(byte[] bytes)
-        {
-            Debug.Assert(bytes.Length == 8, "Mask must be exactly 8 bytes long.");
-
-            fixed (byte* ptr = bytes)
-            {
-                return *(ulong*)ptr;
-            }
-        }
-
-        private static void FillKnownMethodsGaps()
-        {
-            var knownMethods = _knownMethods;
-            var length = knownMethods.Length;
-            var invalidHttpMethod = new Tuple<ulong, ulong, HttpMethod, int, bool>(_mask8Chars, 0ul, HttpMethod.Custom, 0, false);
-            for (int i = 0; i < length; i++)
-            {
-                if (knownMethods[i] == null)
-                {
-                    knownMethods[i] = invalidHttpMethod;
-                }
-            }
+            _knownMethods[0] = Tuple.Create(_mask4Chars, _httpPutMethodLong, HttpMethod.Put, 3);
+            _knownMethods[1] = Tuple.Create(_mask5Chars, _httpPostMethodLong, HttpMethod.Post, 4);
+            _knownMethods[2] = Tuple.Create(_mask5Chars, _httpHeadMethodLong, HttpMethod.Head, 4);
+            _knownMethods[3] = Tuple.Create(_mask6Chars, _httpTraceMethodLong, HttpMethod.Trace, 5);
+            _knownMethods[4] = Tuple.Create(_mask6Chars, _httpPatchMethodLong, HttpMethod.Patch, 5);
+            _knownMethods[5] = Tuple.Create(_mask7Chars, _httpDeleteMethodLong, HttpMethod.Delete, 6);
+            _knownMethods[6] = Tuple.Create(_mask8Chars, _httpConnectMethodLong, HttpMethod.Connect, 7);
+            _knownMethods[7] = Tuple.Create(_mask8Chars, _httpOptionsMethodLong, HttpMethod.Options, 7);
+            _methodNames[(byte)HttpMethod.Get] = HttpMethods.Get;
+            _methodNames[(byte)HttpMethod.Put] = HttpMethods.Put;
+            _methodNames[(byte)HttpMethod.Delete] = HttpMethods.Delete;
+            _methodNames[(byte)HttpMethod.Post] = HttpMethods.Post;
+            _methodNames[(byte)HttpMethod.Head] = HttpMethods.Head;
+            _methodNames[(byte)HttpMethod.Trace] = HttpMethods.Trace;
+            _methodNames[(byte)HttpMethod.Patch] = HttpMethods.Patch;
+            _methodNames[(byte)HttpMethod.Connect] = HttpMethods.Connect;
+            _methodNames[(byte)HttpMethod.Options] = HttpMethods.Options;
         }
 
         private unsafe static ulong GetAsciiStringAsLong(string str)
@@ -74,7 +84,15 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Infrastructure
             }
         }
 
+        private unsafe static ulong GetMaskAsLong(byte[] bytes)
+        {
+            Debug.Assert(bytes.Length == 8, "Mask must be exactly 8 bytes long.");
 
+            fixed (byte* ptr = bytes)
+            {
+                return *(ulong*)ptr;
+            }
+        }
 
         public unsafe static string GetAsciiStringNonNullCharacters(this Span<byte> span)
         {
@@ -106,7 +124,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Infrastructure
             for (i = 0; i < Math.Min(span.Length, maxChars); ++i)
             {
                 var ch = span[i];
-                sb.Append(ch < 0x20 || ch >= 0x7F ? $"<0x{ch:X2}>" : ((char)ch).ToString());
+                sb.Append(ch < 0x20 || ch >= 0x7F ? $"\\x{ch:X2}" : ((char)ch).ToString());
             }
 
             if (span.Length > maxChars)
@@ -143,15 +161,14 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Internal.Infrastructure
 
             if (span.TryRead<ulong>(out var value))
             {
-                var key = GetKnownMethodIndex(value);
-
-                var x = _knownMethods[key];
-
-                if (x != null && (value & x.Item1) == x.Item2)
+                foreach (var x in _knownMethods)
                 {
-                    method = x.Item3;
-                    length = x.Item4;
-                    return x.Item5;
+                    if ((value & x.Item1) == x.Item2)
+                    {
+                        method = x.Item3;
+                        length = x.Item4;
+                        return true;
+                    }
                 }
             }
 
