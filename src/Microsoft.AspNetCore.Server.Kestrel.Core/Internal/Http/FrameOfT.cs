@@ -227,7 +227,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http
             }
             catch (Exception ex)
             {
-                Log.LogWarning(0, ex, CoreStrings.RequestProcessingEndError);
+                Log.LogWarning(0, ex, "Connection processing ended abnormally");
             }
             finally
             {
@@ -243,7 +243,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http
                 }
                 catch (Exception ex)
                 {
-                    Log.LogWarning(0, ex, CoreStrings.ConnectionShutdownError);
+                    Log.LogWarning(0, ex, "Connection shutdown abnormally");
                 }
             }
         }
