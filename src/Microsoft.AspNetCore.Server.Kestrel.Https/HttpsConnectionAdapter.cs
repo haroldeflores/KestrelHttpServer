@@ -31,10 +31,9 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Https
             {
                 throw new ArgumentNullException(nameof(options));
             }
-
             if (options.ServerCertificate == null)
             {
-                throw new ArgumentException(HttpsStrings.ServiceCertificateRequired, nameof(options));
+                throw new ArgumentException("The server certificate parameter is required.");
             }
 
             _options = options;
@@ -98,7 +97,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Https
             }
             catch (IOException ex)
             {
-                _logger?.LogInformation(1, ex, HttpsStrings.AuthenticationFailed);
+                _logger?.LogInformation(1, ex, "Failed to authenticate HTTPS connection.");
                 sslStream.Dispose();
                 return _closedAdaptedConnection;
             }
