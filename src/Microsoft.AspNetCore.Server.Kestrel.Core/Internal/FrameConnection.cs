@@ -164,7 +164,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal
             {
                 Log.LogError(0, ex, $"Uncaught exception from the {nameof(IConnectionAdapter.OnConnectionAsync)} method of an {nameof(IConnectionAdapter)}.");
                 _frameStartedTcs.SetResult(false);
-                _ = CloseRawPipesAsync();
+                CloseRawPipes();
             }
         }
 
@@ -181,20 +181,15 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal
             }
             finally
             {
-                // Don't allow _adaptedPipelineTask to be held up by StopAsync() or else StopAsync() will never complete.
-                _ = CloseRawPipesAsync();
+                CloseRawPipes();
             }
         }
 
-        private async Task CloseRawPipesAsync()
+        private void CloseRawPipes()
         {
+            _filteredStream?.Dispose();
             _context.OutputProducer.Dispose();
             _context.Input.Reader.Complete();
-
-            // Wait until request processing is complete before disposing the Stream.
-            await StopAsync();
-
-            _filteredStream?.Dispose();
         }
 
         private void StartFrame()
