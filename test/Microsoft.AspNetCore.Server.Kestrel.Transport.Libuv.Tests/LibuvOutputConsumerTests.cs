@@ -9,12 +9,10 @@ using Microsoft.AspNetCore.Server.Kestrel.Core;
 using Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http;
 using Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Infrastructure;
 using Microsoft.AspNetCore.Server.Kestrel.Internal.System.IO.Pipelines;
-using Microsoft.AspNetCore.Server.Kestrel.Transport.Abstractions;
 using Microsoft.AspNetCore.Server.Kestrel.Transport.Libuv.Internal;
 using Microsoft.AspNetCore.Server.Kestrel.Transport.Libuv.Internal.Networking;
 using Microsoft.AspNetCore.Server.Kestrel.Transport.Libuv.Tests.TestHelpers;
 using Microsoft.AspNetCore.Testing;
-using Moq;
 using Xunit;
 
 namespace Microsoft.AspNetCore.Server.Kestrel.Transport.Libuv.Tests
@@ -284,11 +282,11 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Transport.Libuv.Tests
                     Assert.NotEmpty(completeQueue);
 
                     // Add more bytes to the write-behind buffer to prevent the next write from
-                    ((ISocketOutput)socketOutput).Write((writableBuffer, state) =>
-                    {
-                        writableBuffer.Write(state);
-                    },
-                    halfWriteBehindBuffer);
+                    ((ISocketOutput) socketOutput).Write((writableBuffer, state) =>
+                        {
+                            writableBuffer.Write(state);
+                        },
+                        halfWriteBehindBuffer);
 
                     // Act
                     var writeTask2 = socketOutput.WriteAsync(halfWriteBehindBuffer, default(CancellationToken));
@@ -681,12 +679,12 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Transport.Libuv.Tests
                 frame.RequestAborted.Register(cts.Cancel);
             }
 
-            var ignore = WriteOutputAsync(consumer, pipe.Reader, frame);
+            var ignore = WriteOutputAsync(consumer, pipe.Reader);
 
             return socketOutput;
         }
 
-        private async Task WriteOutputAsync(LibuvOutputConsumer consumer, IPipeReader outputReader, Frame frame)
+        private async Task WriteOutputAsync(LibuvOutputConsumer consumer, IPipeReader outputReader)
         {
             // This WriteOutputAsync() calling code is equivalent to that in LibuvConnection.
             try
@@ -694,13 +692,10 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Transport.Libuv.Tests
                 // Ensure that outputReader.Complete() runs on the LibuvThread.
                 // Without ConfigureAwait(false), xunit will dispatch.
                 await consumer.WriteOutputAsync().ConfigureAwait(false);
-
-                frame.Abort(error: null);
                 outputReader.Complete();
             }
             catch (UvException ex)
             {
-                frame.Abort(ex);
                 outputReader.Complete(ex);
             }
         }

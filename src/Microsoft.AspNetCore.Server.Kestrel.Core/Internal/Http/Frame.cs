@@ -73,7 +73,6 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http
         private string _requestId;
         private int _remainingRequestHeadersBytesAllowed;
         private int _requestHeadersParsed;
-        private uint _requestCount;
 
         protected readonly long _keepAliveTicks;
         private readonly long _requestHeadersTimeoutTicks;
@@ -129,7 +128,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http
                 // don't generate an ID until it is requested
                 if (_requestId == null)
                 {
-                    _requestId = StringUtilities.ConcatAsHexSuffix(ConnectionId, ':', _requestCount);
+                    _requestId = CorrelationIdGenerator.GetNextId();
                 }
                 return _requestId;
             }
@@ -389,7 +388,6 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http
             _requestHeadersParsed = 0;
 
             _responseBytesWritten = 0;
-            _requestCount++;
         }
 
         /// <summary>
@@ -663,7 +661,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http
             {
                 _keepAlive = false;
                 throw new InvalidOperationException(
-                    CoreStrings.FormatTooManyBytesWritten(_responseBytesWritten + count, responseHeaders.ContentLength.Value));
+                    $"Response Content-Length mismatch: too many bytes written ({_responseBytesWritten + count} of {responseHeaders.ContentLength.Value}).");
             }
 
             _responseBytesWritten += count;
@@ -704,7 +702,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http
                 }
 
                 ReportApplicationError(new InvalidOperationException(
-                    CoreStrings.FormatTooFewBytesWritten(_responseBytesWritten, responseHeaders.ContentLength.Value)));
+                    $"Response Content-Length mismatch: too few bytes written ({_responseBytesWritten} of {responseHeaders.ContentLength.Value})."));
             }
         }
 
@@ -1083,12 +1081,12 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http
 
         private void ThrowResponseAlreadyStartedException(string value)
         {
-            throw new InvalidOperationException(CoreStrings.FormatParameterReadOnlyAfterResponseStarted(value));
+            throw new InvalidOperationException($"{value} cannot be set, response has already started.");
         }
 
         private void RejectNonBodyTransferEncodingResponse(bool appCompleted)
         {
-            var ex = new InvalidOperationException(CoreStrings.FormatHeaderNotAllowedOnResponse("Transfer-Encoding", StatusCode));
+            var ex = new InvalidOperationException($"Transfer-Encoding set on a {StatusCode} non-body request.");
             if (!appCompleted)
             {
                 // Back out of header creation surface exeception in user code
@@ -1145,13 +1143,15 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http
             if (Method != "HEAD")
             {
                 // Throw Exception for 204, 205, 304 responses.
-                throw new InvalidOperationException(CoreStrings.FormatWritingToResponseBodyNotSupported(StatusCode));
+                throw new InvalidOperationException($"Write to non-body {StatusCode} response.");
             }
         }
 
         private void ThrowResponseAbortedException()
         {
-            throw new ObjectDisposedException(CoreStrings.UnhandledApplicationException, _applicationException);
+            throw new ObjectDisposedException(
+                    "The response has been aborted due to an unhandled application exception.",
+                    _applicationException);
         }
 
         public void RejectRequest(RequestRejectionReason reason)
