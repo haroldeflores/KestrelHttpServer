@@ -4,7 +4,6 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
-using System.IO;
 using System.Net;
 using System.Net.Sockets;
 using System.Threading.Tasks;
@@ -24,7 +23,8 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Transport.Sockets
         private IPipeWriter _input;
         private IPipeReader _output;
         private IList<ArraySegment<byte>> _sendBufferList;
-        private const int MinAllocBufferSize = 2048;
+
+        private const int MinAllocBufferSize = 2048;        // from libuv transport
 
         internal SocketConnection(Socket socket, SocketTransport transport)
         {
@@ -51,32 +51,32 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Transport.Sockets
                 Task receiveTask = DoReceive();
                 Task sendTask = DoSend();
 
-                // If the sending task completes then close the receive
-                // We don't need to do this in the other direction because the kestrel
-                // will trigger the output closing once the input is complete.
-                if (await Task.WhenAny(receiveTask, sendTask) == sendTask)
-                {
-                    // Tell the reader it's being aborted
-                    _socket.Dispose();
-                }
+                // Wait for eiher of them to complete (note they won't throw exceptions)
+                await Task.WhenAny(receiveTask, sendTask);
+
+                // Shut the socket down and wait for both sides to end
+                _socket.Shutdown(SocketShutdown.Both);
 
                 // Now wait for both to complete
                 await receiveTask;
                 await sendTask;
 
-                // Dispose the socket(should noop if already called)
+                // Dispose the socket
                 _socket.Dispose();
             }
             catch (Exception)
             {
                 // TODO: Log
             }
+            finally
+            {
+                // Mark the connection as closed after disposal
+                _connectionContext.OnConnectionClosed();
+            }
         }
 
         private async Task DoReceive()
         {
-            Exception error = null;
-
             try
             {
                 while (true)
@@ -90,8 +90,9 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Transport.Sockets
 
                         if (bytesReceived == 0)
                         {
-                            // FIN
-                            break;
+                            // We receive a FIN so throw an exception so that we cancel the input
+                            // with an error
+                            throw new TaskCanceledException("The request was aborted");
                         }
 
                         buffer.Advance(bytesReceived);
@@ -105,34 +106,17 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Transport.Sockets
                     if (result.IsCompleted)
                     {
                         // Pipe consumer is shut down, do we stop writing
+                        _socket.Shutdown(SocketShutdown.Receive);
                         break;
                     }
                 }
-            }
-            catch (SocketException ex) when (ex.SocketErrorCode == SocketError.ConnectionReset)
-            {
-                error = new ConnectionResetException(ex.Message, ex);
-            }
-            catch (SocketException ex) when (ex.SocketErrorCode == SocketError.OperationAborted)
-            {
-                error = new TaskCanceledException("The request was aborted");
-            }
-            catch (ObjectDisposedException)
-            {
-                error = new TaskCanceledException("The request was aborted");
-            }
-            catch (IOException ex)
-            {
-                error = ex;
+
+                _input.Complete();
             }
             catch (Exception ex)
             {
-                error = new IOException(ex.Message, ex);
-            }
-            finally
-            {
-                _connectionContext.Abort(error);
-                _input.Complete(error);
+                _connectionContext.Abort(ex);
+                _input.Complete(ex);
             }
         }
 
@@ -157,8 +141,6 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Transport.Sockets
 
         private async Task DoSend()
         {
-            Exception error = null;
-
             try
             {
                 while (true)
@@ -207,27 +189,13 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Transport.Sockets
                         _output.Advance(buffer.End);
                     }
                 }
-            }
-            catch (SocketException ex) when (ex.SocketErrorCode == SocketError.OperationAborted)
-            {
-                error = null;
-            }
-            catch (ObjectDisposedException)
-            {
-                error = null;
-            }
-            catch (IOException ex)
-            {
-                error = ex;
+
+                // We're done reading
+                _output.Complete();
             }
             catch (Exception ex)
             {
-                error = new IOException(ex.Message, ex);
-            }
-            finally
-            {
-                _connectionContext.OnConnectionClosed(error);
-                _output.Complete(error);
+                _output.Complete(ex);
             }
         }
 
