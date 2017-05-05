@@ -170,7 +170,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Performance
         {
             var serviceContext = new ServiceContext
             {
-                HttpParserFactory = f => new HttpParser<FrameAdapter>(f.Frame.ServiceContext.Log),
+                HttpParserFactory = f => new HttpParser<FrameAdapter>(),
                 ServerOptions = new KestrelServerOptions()
             };
             var frameContext = new FrameContext
@@ -182,7 +182,6 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Performance
             var frame = new Frame<object>(application: null, frameContext: frameContext);
 
             frame.Reset();
-            frame.InitializeHeaders();
             _responseHeadersDirect = (FrameResponseHeaders)frame.ResponseHeaders;
             var context = new DefaultHttpContext(frame);
             _response = new DefaultHttpResponse(context);

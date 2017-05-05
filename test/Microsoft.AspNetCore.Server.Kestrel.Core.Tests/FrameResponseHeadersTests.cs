@@ -6,9 +6,10 @@ using System.Collections.Generic;
 using System.Globalization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http;
-using Microsoft.AspNetCore.Server.Kestrel.Internal.System.IO.Pipelines;
+using Microsoft.AspNetCore.Server.Kestrel.Transport.Abstractions;
 using Microsoft.AspNetCore.Testing;
 using Microsoft.Extensions.Primitives;
+using Moq;
 using Xunit;
 
 namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
@@ -20,12 +21,13 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
         {
             var frameContext = new FrameContext
             {
-                ServiceContext = new TestServiceContext()
+                ServiceContext = new TestServiceContext(),
+                ConnectionInformation = Mock.Of<IConnectionInformation>()
             };
 
             var frame = new Frame<object>(application: null, frameContext: frameContext);
 
-            frame.InitializeHeaders();
+            frame.Reset();
 
             IDictionary<string, StringValues> headers = frame.ResponseHeaders;
 
@@ -149,7 +151,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
             var dictionary = (IDictionary<string, StringValues>)headers;
 
             var exception = Assert.Throws<InvalidOperationException>(() => dictionary.Add("Content-Length", new[] { contentLength }));
-            Assert.Equal($"Invalid Content-Length: \"{contentLength}\". Value must be a positive integral number.", exception.Message);
+            Assert.Equal(CoreStrings.FormatInvalidContentLength_InvalidNumber(contentLength), exception.Message);
         }
 
         [Theory]
@@ -160,7 +162,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
             var dictionary = (IDictionary<string, StringValues>)headers;
 
             var exception = Assert.Throws<InvalidOperationException>(() => ((IHeaderDictionary)headers)["Content-Length"] = contentLength);
-            Assert.Equal($"Invalid Content-Length: \"{contentLength}\". Value must be a positive integral number.", exception.Message);
+            Assert.Equal(CoreStrings.FormatInvalidContentLength_InvalidNumber(contentLength), exception.Message);
         }
 
         [Theory]
@@ -170,7 +172,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
             var headers = new FrameResponseHeaders();
 
             var exception = Assert.Throws<InvalidOperationException>(() => headers.HeaderContentLength = contentLength);
-            Assert.Equal($"Invalid Content-Length: \"{contentLength}\". Value must be a positive integral number.", exception.Message);
+            Assert.Equal(CoreStrings.FormatInvalidContentLength_InvalidNumber(contentLength), exception.Message);
         }
 
         [Theory]

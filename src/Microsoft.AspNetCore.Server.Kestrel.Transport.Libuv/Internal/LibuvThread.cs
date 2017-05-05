@@ -98,39 +98,35 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Transport.Libuv.Internal
                 }
             }
 
-            if (!_threadTcs.Task.IsCompleted)
-            {
-                var stepTimeout = TimeSpan.FromTicks(timeout.Ticks / 3);
+            Debug.Assert(!_threadTcs.Task.IsCompleted, "The loop thread was completed before calling uv_unref on the post handle.");
 
-                try
+            var stepTimeout = TimeSpan.FromTicks(timeout.Ticks / 3);
+
+            try
+            {
+                Post(t => t.AllowStop());
+                if (!await WaitAsync(_threadTcs.Task, stepTimeout).ConfigureAwait(false))
                 {
-                    Post(t => t.AllowStop());
+                    Post(t => t.OnStopRude());
                     if (!await WaitAsync(_threadTcs.Task, stepTimeout).ConfigureAwait(false))
                     {
-                        Post(t => t.OnStopRude());
+                        Post(t => t.OnStopImmediate());
                         if (!await WaitAsync(_threadTcs.Task, stepTimeout).ConfigureAwait(false))
                         {
-                            Post(t => t.OnStopImmediate());
-                            if (!await WaitAsync(_threadTcs.Task, stepTimeout).ConfigureAwait(false))
-                            {
-                                _log.LogCritical($"{nameof(LibuvThread)}.{nameof(StopAsync)} failed to terminate libuv thread.");
-                            }
+                            _log.LogCritical($"{nameof(LibuvThread)}.{nameof(StopAsync)} failed to terminate libuv thread.");
                         }
                     }
                 }
-                catch (ObjectDisposedException)
+            }
+            catch (ObjectDisposedException)
+            {
+                if (!await WaitAsync(_threadTcs.Task, stepTimeout).ConfigureAwait(false))
                 {
-                    if (!await WaitAsync(_threadTcs.Task, stepTimeout).ConfigureAwait(false))
-                    {
-                        _log.LogCritical($"{nameof(LibuvThread)}.{nameof(StopAsync)} failed to terminate libuv thread.");
-                    }
+                    _log.LogCritical($"{nameof(LibuvThread)}.{nameof(StopAsync)} failed to terminate libuv thread.");
                 }
             }
 
-            if (_closeError != null)
-            {
-                _closeError.Throw();
-            }
+            _closeError?.Throw();
         }
 
 #if DEBUG
@@ -267,6 +263,17 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Transport.Libuv.Internal
                 // run the loop one more time to delete the open handles
                 _post.Reference();
                 _post.Dispose();
+
+                // We need this walk because we call ReadStop on on accepted connections when there's back pressure
+                // Calling ReadStop makes the handle as in-active which means the loop can
+                // end while there's still valid handles around. This makes loop.Dispose throw
+                // with an EBUSY. To avoid that, we walk all of the handles and dispose them.
+                Walk(ptr =>
+                {
+                    var handle = UvMemory.FromIntPtr<UvHandle>(ptr);
+                    // handle can be null because UvMemory.FromIntPtr looks up a weak reference
+                    handle?.Dispose();
+                });
 
                 // Ensure the Dispose operations complete in the event loop.
                 _loop.Run();

@@ -24,7 +24,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Performance
         {
             var serviceContext = new ServiceContext
             {
-                HttpParserFactory = f => new HttpParser<FrameAdapter>(f.Frame.ServiceContext.Log),
+                HttpParserFactory = f => new HttpParser<FrameAdapter>(),
                 ServerOptions = new KestrelServerOptions()
             };
             var frameContext = new FrameContext
@@ -148,8 +148,6 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Performance
 
                 readableBuffer = readableBuffer.Slice(consumed);
 
-                Frame.InitializeHeaders();
-
                 if (!Frame.TakeMessageHeaders(readableBuffer, out consumed, out examined))
                 {
                     ErrorUtilities.ThrowInvalidRequestHeaders();
@@ -186,8 +184,6 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Performance
 
                 result = Pipe.Reader.ReadAsync().GetAwaiter().GetResult();
                 readableBuffer = result.Buffer;
-
-                Frame.InitializeHeaders();
 
                 if (!Frame.TakeMessageHeaders(readableBuffer, out consumed, out examined))
                 {

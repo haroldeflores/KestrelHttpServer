@@ -60,7 +60,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
             _frameContext = new FrameContext
             {
                 ServiceContext = _serviceContext,
-                ConnectionInformation = new MockConnectionInformation()
+                ConnectionInformation = Mock.Of<IConnectionInformation>()
             };
 
             _frame = new TestFrame<object>(application: null, context: _frameContext)
@@ -71,7 +71,6 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
             };
 
             _frame.Reset();
-            _frame.InitializeHeaders();
         }
 
         public void Dispose()
@@ -94,7 +93,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
             var exception = Assert.Throws<BadHttpRequestException>(() => _frame.TakeMessageHeaders(readableBuffer, out _consumed, out _examined));
             _input.Reader.Advance(_consumed, _examined);
 
-            Assert.Equal("Request headers too long.", exception.Message);
+            Assert.Equal(CoreStrings.BadRequest_HeadersExceedMaxTotalSize, exception.Message);
             Assert.Equal(StatusCodes.Status431RequestHeaderFieldsTooLarge, exception.StatusCode);
         }
 
@@ -110,7 +109,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
             var exception = Assert.Throws<BadHttpRequestException>(() => _frame.TakeMessageHeaders(readableBuffer, out _consumed, out _examined));
             _input.Reader.Advance(_consumed, _examined);
 
-            Assert.Equal("Request contains too many headers.", exception.Message);
+            Assert.Equal(CoreStrings.BadRequest_TooManyHeaders, exception.Message);
             Assert.Equal(StatusCodes.Status431RequestHeaderFieldsTooLarge, exception.StatusCode);
         }
 
@@ -142,6 +141,31 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
         }
 
         [Fact]
+        public void TraceIdentifierCountsRequestsPerFrame()
+        {
+            var connectionId = _frameContext.ConnectionId;
+            var feature = ((IFeatureCollection)_frame).Get<IHttpRequestIdentifierFeature>();
+            // Reset() is called once in the test ctor
+            var count = 1;
+            void Reset()
+            {
+                _frame.Reset();
+                count++;
+            }
+
+            var nextId = feature.TraceIdentifier;
+            Assert.Equal($"{connectionId}:00000001", nextId);
+
+            Reset();
+            var secondId = feature.TraceIdentifier;
+            Assert.Equal($"{connectionId}:00000002", secondId);
+
+            var big = 1_000_000;
+            while (big-- > 0) Reset();
+            Assert.Equal($"{connectionId}:{count:X8}", feature.TraceIdentifier);
+        }
+
+        [Fact]
         public void TraceIdentifierGeneratesWhenNull()
         {
             _frame.TraceIdentifier = null;
@@ -149,7 +173,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
             Assert.NotNull(id);
             Assert.Equal(id, _frame.TraceIdentifier);
 
-            _frame.TraceIdentifier = null;
+            _frame.Reset();
             Assert.NotEqual(id, _frame.TraceIdentifier);
         }
 
@@ -220,28 +244,28 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
         }
 
         [Fact]
-        public void InitializeHeadersResetsRequestHeaders()
+        public void ResetResetsRequestHeaders()
         {
             // Arrange
             var originalRequestHeaders = _frame.RequestHeaders;
             _frame.RequestHeaders = new FrameRequestHeaders();
 
             // Act
-            _frame.InitializeHeaders();
+            _frame.Reset();
 
             // Assert
             Assert.Same(originalRequestHeaders, _frame.RequestHeaders);
         }
 
         [Fact]
-        public void InitializeHeadersResetsResponseHeaders()
+        public void ResetResetsResponseHeaders()
         {
             // Arrange
             var originalResponseHeaders = _frame.ResponseHeaders;
             _frame.ResponseHeaders = new FrameResponseHeaders();
 
             // Act
-            _frame.InitializeHeaders();
+            _frame.Reset();
 
             // Assert
             Assert.Same(originalResponseHeaders, _frame.ResponseHeaders);
@@ -341,7 +365,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
             var exception = Assert.Throws<BadHttpRequestException>(() => _frame.TakeStartLine(readableBuffer, out _consumed, out _examined));
             _input.Reader.Advance(_consumed, _examined);
 
-            Assert.Equal("Request line too long.", exception.Message);
+            Assert.Equal(CoreStrings.BadRequest_RequestLineTooLong, exception.Message);
             Assert.Equal(StatusCodes.Status414UriTooLong, exception.StatusCode);
         }
 
@@ -356,7 +380,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
                 _frame.TakeStartLine(readableBuffer, out _consumed, out _examined));
             _input.Reader.Advance(_consumed, _examined);
 
-            Assert.Equal($"Invalid request target: '{target}'", exception.Message);
+            Assert.Equal(CoreStrings.FormatBadRequest_InvalidRequestTarget_Detail(target), exception.Message);
         }
 
         [Theory]
@@ -370,7 +394,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
                 _frame.TakeStartLine(readableBuffer, out _consumed, out _examined));
             _input.Reader.Advance(_consumed, _examined);
 
-            Assert.Equal($"Invalid request target: '{target.EscapeNonPrintable()}'", exception.Message);
+            Assert.Equal(CoreStrings.FormatBadRequest_InvalidRequestTarget_Detail(target.EscapeNonPrintable()), exception.Message);
         }
 
         [Theory]
@@ -386,7 +410,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
                 _frame.TakeStartLine(readableBuffer, out _consumed, out _examined));
             _input.Reader.Advance(_consumed, _examined);
 
-            Assert.Equal($"Invalid request line: '{requestLine.EscapeNonPrintable()}'", exception.Message);
+            Assert.Equal(CoreStrings.FormatBadRequest_InvalidRequestLine_Detail(requestLine.EscapeNonPrintable()), exception.Message);
         }
 
         [Theory]
@@ -402,7 +426,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
                 _frame.TakeStartLine(readableBuffer, out _consumed, out _examined));
             _input.Reader.Advance(_consumed, _examined);
 
-            Assert.Equal($"Invalid request target: '{target.EscapeNonPrintable()}'", exception.Message);
+            Assert.Equal(CoreStrings.FormatBadRequest_InvalidRequestTarget_Detail(target.EscapeNonPrintable()), exception.Message);
         }
 
         [Theory]
@@ -418,7 +442,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
                 _frame.TakeStartLine(readableBuffer, out _consumed, out _examined));
             _input.Reader.Advance(_consumed, _examined);
 
-            Assert.Equal($"Invalid request target: '{target.EscapeNonPrintable()}'", exception.Message);
+            Assert.Equal(CoreStrings.FormatBadRequest_InvalidRequestTarget_Detail(target.EscapeNonPrintable()), exception.Message);
         }
 
         [Theory]
@@ -433,22 +457,22 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
             _input.Reader.Advance(_consumed, _examined);
 
             Assert.Equal(405, exception.StatusCode);
-            Assert.Equal("Method not allowed.", exception.Message);
+            Assert.Equal(CoreStrings.BadRequest_MethodNotAllowed, exception.Message);
             Assert.Equal(HttpUtilities.MethodToString(allowedMethod), exception.AllowedHeader);
         }
 
         [Fact]
-        public void RequestProcessingAsyncEnablesKeepAliveTimeout()
+        public void ProcessRequestsAsyncEnablesKeepAliveTimeout()
         {
             var connectionControl = new Mock<ITimeoutControl>();
             _frame.TimeoutControl = connectionControl.Object;
 
-            _frame.Start();
+            var requestProcessingTask = _frame.ProcessRequestsAsync();
 
             var expectedKeepAliveTimeout = _serviceContext.ServerOptions.Limits.KeepAliveTimeout.Ticks;
             connectionControl.Verify(cc => cc.SetTimeout(expectedKeepAliveTimeout, TimeoutAction.CloseConnection));
 
-            var requestProcessingTask = _frame.StopAsync();
+            _frame.Stop();
             _input.Writer.Complete();
 
             requestProcessingTask.Wait();
@@ -528,12 +552,12 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
         [Fact]
         public async Task RequestProcessingTaskIsUnwrapped()
         {
-            _frame.Start();
+            var requestProcessingTask = _frame.ProcessRequestsAsync();
 
             var data = Encoding.ASCII.GetBytes("GET / HTTP/1.1\r\nHost:\r\n\r\n");
             await _input.Writer.WriteAsync(data);
 
-            var requestProcessingTask = _frame.StopAsync();
+            _frame.Stop();
             Assert.IsNotType(typeof(Task<Task>), requestProcessingTask);
 
             await requestProcessingTask.TimeoutAfter(TimeSpan.FromSeconds(10));
@@ -629,7 +653,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
                     _frame.TakeStartLine(readableBuffer, out _consumed, out _examined));
                 _input.Reader.Advance(_consumed, _examined);
 
-                Assert.Equal("Invalid request target: ''", exception.Message);
+                Assert.Equal(CoreStrings.FormatBadRequest_InvalidRequestTarget_Detail(string.Empty), exception.Message);
                 Assert.Equal(StatusCodes.Status400BadRequest, exception.StatusCode);
             }
             finally
@@ -652,7 +676,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
             var headers0 = MakeHeaders(header0Count);
             var headers1 = MakeHeaders(header1Count, header0Count);
 
-            var requestProcessingTask = _frame.RequestProcessingAsync();
+            var requestProcessingTask = _frame.ProcessRequestsAsync();
 
             await _input.Writer.WriteAsync(Encoding.ASCII.GetBytes("GET / HTTP/1.0\r\n"));
             await WaitForCondition(TimeSpan.FromSeconds(1), () => _frame.RequestHeaders != null);
@@ -686,7 +710,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
             var headers0 = MakeHeaders(header0Count);
             var headers1 = MakeHeaders(header1Count, header0Count);
 
-            var requestProcessingTask = _frame.RequestProcessingAsync();
+            var requestProcessingTask = _frame.ProcessRequestsAsync();
 
             await _input.Writer.WriteAsync(Encoding.ASCII.GetBytes("GET / HTTP/1.0\r\n"));
             await WaitForCondition(TimeSpan.FromSeconds(1), () => _frame.RequestHeaders != null);
@@ -803,16 +827,6 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
 
                 return data;
             }
-        }
-
-        private class MockConnectionInformation : IConnectionInformation
-        {
-            public IPEndPoint RemoteEndPoint { get; }
-            public IPEndPoint LocalEndPoint { get; }
-            public PipeFactory PipeFactory { get; }
-            public bool RequiresDispatch { get; }
-            public IScheduler InputWriterScheduler { get; }
-            public IScheduler OutputReaderScheduler { get; }
         }
 
         private class RequestHeadersWrapper : IHeaderDictionary

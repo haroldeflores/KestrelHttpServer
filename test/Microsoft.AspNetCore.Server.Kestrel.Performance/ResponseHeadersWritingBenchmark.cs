@@ -120,7 +120,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Performance
                 DateHeaderValueManager = new DateHeaderValueManager(),
                 ServerOptions = new KestrelServerOptions(),
                 Log = new MockTrace(),
-                HttpParserFactory = f => new HttpParser<FrameAdapter>(log: null)
+                HttpParserFactory = f => new HttpParser<FrameAdapter>()
             };
 
             var frameContext = new FrameContext
@@ -138,7 +138,6 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Performance
             };
 
             frame.Reset();
-            frame.InitializeHeaders();
 
             // Start writing
             var ignore = socketOutput.WriteOutputAsync();
