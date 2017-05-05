@@ -35,7 +35,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
             return TestBadRequest(
                 $"GET / {httpVersion}\r\n",
                 "505 HTTP Version Not Supported",
-                CoreStrings.FormatBadRequest_UnrecognizedHTTPVersion(httpVersion));
+                $"Unrecognized HTTP version: '{httpVersion}'");
         }
 
         [Theory]
@@ -69,7 +69,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
             return TestBadRequest(
                 $"{method} / HTTP/1.1\r\nHost:\r\n\r\n",
                 "411 Length Required",
-                CoreStrings.FormatBadRequest_LengthRequired(method));
+                $"{method} request contains no Content-Length or Transfer-Encoding header");
         }
 
         [Theory]
@@ -80,7 +80,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
             return TestBadRequest(
                 $"{method} / HTTP/1.0\r\n\r\n",
                 "400 Bad Request",
-                CoreStrings.FormatBadRequest_LengthRequiredHttp10(method));
+                $"{method} request contains no Content-Length header");
         }
 
         [Theory]
@@ -91,7 +91,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
             return TestBadRequest(
                 $"POST / HTTP/1.1\r\nHost:\r\nContent-Length: {contentLength}\r\n\r\n",
                 "400 Bad Request",
-                CoreStrings.FormatBadRequest_InvalidContentLength_Detail(contentLength));
+                $"Invalid content length: {contentLength}");
         }
 
         [Theory]
@@ -102,7 +102,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
             return TestBadRequest(
                 $"{request} HTTP/1.1\r\n",
                 "405 Method Not Allowed",
-                CoreStrings.BadRequest_MethodNotAllowed,
+                "Method not allowed.",
                 $"Allow: {allowedMethod}");
         }
 
@@ -112,7 +112,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
             return TestBadRequest(
                 "GET / HTTP/1.1\r\n\r\n",
                 "400 Bad Request",
-                CoreStrings.BadRequest_MissingHostHeader);
+                "Request is missing Host header.");
         }
 
         [Fact]
@@ -120,7 +120,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
         {
             return TestBadRequest("GET / HTTP/1.1\r\nHost: localhost\r\nHost: localhost\r\n\r\n",
                 "400 Bad Request",
-                CoreStrings.BadRequest_MultipleHostHeaders);
+                "Multiple Host headers.");
         }
 
         [Theory]
@@ -130,7 +130,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
             return TestBadRequest(
                 $"{requestTarget} HTTP/1.1\r\nHost: {host}\r\n\r\n",
                 "400 Bad Request",
-                CoreStrings.FormatBadRequest_InvalidHostHeader_Detail(host.Trim()));
+                $"Invalid Host header: '{host.Trim()}'");
         }
 
         [Fact]
@@ -218,17 +218,17 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
 
                 foreach (var requestLine in HttpParsingData.RequestLineInvalidData)
                 {
-                    data.Add(requestLine, CoreStrings.FormatBadRequest_InvalidRequestLine_Detail(requestLine.EscapeNonPrintable()));
+                    data.Add(requestLine, $"Invalid request line: '{requestLine.EscapeNonPrintable()}'");
                 }
 
                 foreach (var target in HttpParsingData.TargetWithEncodedNullCharData)
                 {
-                    data.Add($"GET {target} HTTP/1.1\r\n", CoreStrings.FormatBadRequest_InvalidRequestTarget_Detail(target.EscapeNonPrintable()));
+                    data.Add($"GET {target} HTTP/1.1\r\n", $"Invalid request target: '{target.EscapeNonPrintable()}'");
                 }
 
                 foreach (var target in HttpParsingData.TargetWithNullCharData)
                 {
-                    data.Add($"GET {target} HTTP/1.1\r\n", CoreStrings.FormatBadRequest_InvalidRequestTarget_Detail(target.EscapeNonPrintable()));
+                    data.Add($"GET {target} HTTP/1.1\r\n", $"Invalid request target: '{target.EscapeNonPrintable()}'");
                 }
 
                 return data;
@@ -239,6 +239,6 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
 
         public static IEnumerable<object[]> InvalidRequestHeaderData => HttpParsingData.RequestHeaderInvalidData;
 
-        public static TheoryData<string, string> InvalidHostHeaderData => HttpParsingData.HostHeaderInvalidData;
+        public static TheoryData<string,string> InvalidHostHeaderData => HttpParsingData.HostHeaderInvalidData;
     }
 }

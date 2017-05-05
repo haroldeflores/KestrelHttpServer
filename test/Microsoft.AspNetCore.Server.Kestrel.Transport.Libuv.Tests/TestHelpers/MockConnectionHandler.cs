@@ -35,11 +35,12 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Transport.Libuv.Tests.TestHelpers
             public IPipeWriter Input { get; set; }
             public IPipeReader Output { get; set; }
 
-            public void Abort(Exception ex)
+            public void OnConnectionClosed()
             {
+
             }
 
-            public void OnConnectionClosed(Exception ex)
+            public void Abort(Exception ex)
             {
             }
         }
