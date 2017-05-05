@@ -18,6 +18,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.Server.Kestrel.Core;
 using Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http;
+using Microsoft.AspNetCore.Server.Kestrel.Transport.Abstractions;
 using Microsoft.AspNetCore.Server.Kestrel.Transport.Libuv.Internal.Networking;
 using Microsoft.AspNetCore.Testing;
 using Microsoft.AspNetCore.Testing.xunit;
@@ -462,9 +463,9 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
                     {
                         await context.Request.Body.ReadAsync(new byte[1], 0, 1);
                     }
-                    catch (IOException ex)
+                    catch (ConnectionResetException)
                     {
-                        expectedExceptionThrown = ex.InnerException is UvException && ex.InnerException.Message.Contains("ECONNRESET");
+                        expectedExceptionThrown = true;
                     }
 
                     appDone.Release();
@@ -517,6 +518,32 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
                     await appStarted.WaitAsync();
                     socket.Shutdown(SocketShutdown.Send);
                     await requestAborted.WaitAsync().TimeoutAfter(TimeSpan.FromSeconds(10));
+                }
+            }
+        }
+
+        [Fact]
+        public void AbortingTheConnectionSendsFIN()
+        {
+            var builder = new WebHostBuilder()
+                .UseKestrel()
+                .UseUrls("http://127.0.0.1:0")
+                .Configure(app => app.Run(context =>
+                {
+                    context.Abort();
+                    return Task.CompletedTask;
+                }));
+
+            using (var host = builder.Build())
+            {
+                host.Start();
+
+                using (var socket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp))
+                {
+                    socket.Connect(new IPEndPoint(IPAddress.Loopback, host.GetPort()));
+                    socket.Send(Encoding.ASCII.GetBytes("GET / HTTP/1.1\r\nHost:\r\n\r\n"));
+                    int result = socket.Receive(new byte[32]);
+                    Assert.Equal(0, result);
                 }
             }
         }
@@ -610,13 +637,13 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
         [Fact]
         public async Task TraceIdentifierIsUnique()
         {
-            const int IdentifierLength = 13;
+            const int identifierLength = 22;
             const int iterations = 10;
 
             using (var server = new TestServer(async context =>
             {
-                Assert.Equal(IdentifierLength, Encoding.ASCII.GetByteCount(context.TraceIdentifier));
-                context.Response.ContentLength = IdentifierLength;
+                Assert.Equal(identifierLength, Encoding.ASCII.GetByteCount(context.TraceIdentifier));
+                context.Response.ContentLength = identifierLength;
                 await context.Response.WriteAsync(context.TraceIdentifier);
             }))
             {
@@ -634,7 +661,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
                 // requests on same connection
                 using (var connection = server.CreateConnection())
                 {
-                    var buffer = new char[IdentifierLength];
+                    var buffer = new char[identifierLength];
                     for (var i = 0; i < iterations; i++)
                     {
                         await connection.Send("GET / HTTP/1.1",
@@ -644,12 +671,12 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
 
                         await connection.Receive($"HTTP/1.1 200 OK",
                            $"Date: {server.Context.DateHeaderValue}",
-                           $"Content-Length: {IdentifierLength}",
+                           $"Content-Length: {identifierLength}",
                            "",
                            "").TimeoutAfter(TimeSpan.FromSeconds(10));
 
-                        var read = await connection.Reader.ReadAsync(buffer, 0, IdentifierLength);
-                        Assert.Equal(IdentifierLength, read);
+                        var read = await connection.Reader.ReadAsync(buffer, 0, identifierLength);
+                        Assert.Equal(identifierLength, read);
                         var id = new string(buffer, 0, read);
                         Assert.DoesNotContain(id, usedIds.ToArray());
                         usedIds.Add(id);
