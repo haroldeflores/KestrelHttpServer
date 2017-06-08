@@ -21,6 +21,7 @@ using Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http;
 using Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Infrastructure;
 using Microsoft.AspNetCore.Testing;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Internal;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Primitives;
 using Moq;
@@ -181,7 +182,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
                     {
                         await context.Response.WriteAsync("hello, world");
                         await context.Response.Body.FlushAsync();
-                        ex = Assert.Throws<InvalidOperationException>(() => context.Response.OnStarting(_ => Task.CompletedTask, null));
+                        ex = Assert.Throws<InvalidOperationException>(() => context.Response.OnStarting(_ => TaskCache.CompletedTask, null));
                     });
                 });
 
@@ -219,7 +220,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
                 context =>
                 {
                     context.Abort();
-                    return Task.CompletedTask;
+                    return TaskCache.CompletedTask;
                 },
                 expectedClientStatusCode: null,
                 expectedServerStatusCode: 0);
@@ -244,7 +245,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
             return ResponseStatusCodeSetBeforeHttpContextDispose(
                 context =>
                 {
-                    return Task.CompletedTask;
+                    return TaskCache.CompletedTask;
                 },
                 expectedClientStatusCode: null,
                 expectedServerStatusCode: HttpStatusCode.BadRequest,
@@ -420,7 +421,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
             using (var server = new TestServer(httpContext =>
             {
                 httpContext.Response.StatusCode = statusCode;
-                return Task.CompletedTask;
+                return TaskCache.CompletedTask;
             }))
             {
                 using (var connection = server.CreateConnection())
@@ -444,7 +445,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
         {
             using (var server = new TestServer(httpContext =>
             {
-                return Task.CompletedTask;
+                return TaskCache.CompletedTask;
             }))
             {
                 using (var connection = server.CreateConnection())
@@ -515,7 +516,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
                 httpContext.Response.ContentLength = 11;
                 httpContext.Response.Body.Write(Encoding.ASCII.GetBytes("hello,"), 0, 6);
                 httpContext.Response.Body.Write(Encoding.ASCII.GetBytes(" world"), 0, 6);
-                return Task.CompletedTask;
+                return TaskCache.CompletedTask;
             }, serviceContext))
             {
                 using (var connection = server.CreateConnection())
@@ -591,7 +592,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
                 var response = Encoding.ASCII.GetBytes("hello, world");
                 httpContext.Response.ContentLength = 5;
                 httpContext.Response.Body.Write(response, 0, response.Length);
-                return Task.CompletedTask;
+                return TaskCache.CompletedTask;
             }, serviceContext))
             {
                 using (var connection = server.CreateConnection())
@@ -763,7 +764,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
             using (var server = new TestServer(httpContext =>
             {
                 httpContext.Response.ContentLength = 5;
-                return Task.CompletedTask;
+                return TaskCache.CompletedTask;
             }, serviceContext))
             {
                 using (var connection = server.CreateConnection())
@@ -911,7 +912,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
             using (var server = new TestServer(httpContext =>
             {
                 httpContext.Response.ContentLength = 42;
-                return Task.CompletedTask;
+                return TaskCache.CompletedTask;
             }))
             {
                 using (var connection = server.CreateConnection())
@@ -972,7 +973,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
                 httpContext.Response.ContentLength = 12;
                 httpContext.Response.Body.Write(Encoding.ASCII.GetBytes("hello, world"), 0, 12);
                 flushed.Wait();
-                return Task.CompletedTask;
+                return TaskCache.CompletedTask;
             }))
             {
                 using (var connection = server.CreateConnection())
@@ -1254,7 +1255,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
                 {
                     // Change response to chunked
                     httpContext.Response.ContentLength = null;
-                    return Task.CompletedTask;
+                    return TaskCache.CompletedTask;
                 });
 
                 var response = Encoding.ASCII.GetBytes("hello, world");
@@ -1262,7 +1263,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
 
                 // If OnStarting is not run before verifying writes, an error response will be sent.
                 httpContext.Response.Body.Write(response, 0, response.Length);
-                return Task.CompletedTask;
+                return TaskCache.CompletedTask;
             }))
             {
                 using (var connection = server.CreateConnection())
@@ -1295,7 +1296,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
                 {
                     // Change response to chunked
                     httpContext.Response.ContentLength = null;
-                    return Task.CompletedTask;
+                    return TaskCache.CompletedTask;
                 });
 
                 var response = Encoding.ASCII.GetBytes("hello, world");
@@ -1304,7 +1305,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
                 // If OnStarting is not run before verifying writes, an error response will be sent.
                 httpContext.Response.Body.Write(response, 0, response.Length / 2);
                 httpContext.Response.Body.Write(response, response.Length / 2, response.Length - response.Length / 2);
-                return Task.CompletedTask;
+                return TaskCache.CompletedTask;
             }))
             {
                 using (var connection = server.CreateConnection())
@@ -1339,7 +1340,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
                 {
                     // Change response to chunked
                     httpContext.Response.ContentLength = null;
-                    return Task.CompletedTask;
+                    return TaskCache.CompletedTask;
                 });
 
                 var response = Encoding.ASCII.GetBytes("hello, world");
@@ -1379,7 +1380,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
                 {
                     // Change response to chunked
                     httpContext.Response.ContentLength = null;
-                    return Task.CompletedTask;
+                    return TaskCache.CompletedTask;
                 });
 
                 var response = Encoding.ASCII.GetBytes("hello, world");
@@ -1453,7 +1454,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
         [Fact]
         public async Task WhenResponseNotStartedResponseEndedAfterConsumingRequestBody()
         {
-            using (var server = new TestServer(httpContext => Task.CompletedTask))
+            using (var server = new TestServer(httpContext => TaskCache.CompletedTask))
             {
                 using (var connection = server.CreateConnection())
                 {
@@ -1821,7 +1822,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
                 response.OnStarting(_ =>
                 {
                     onStartingCalled = true;
-                    return Task.CompletedTask;
+                    return TaskCache.CompletedTask;
                 }, null);
 
                 // Anything added to the ResponseHeaders dictionary is ignored
@@ -2165,7 +2166,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
             using (var server = new TestServer(httpContext =>
             {
                 httpContext.Abort();
-                return Task.CompletedTask;
+                return TaskCache.CompletedTask;
             }, testContext, listenOptions))
             {
                 using (var connection = server.CreateConnection())
@@ -2204,7 +2205,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
                     Assert.Same(originalResponseHeaders, responseFeature.Headers);
                 }
 
-                return Task.CompletedTask;
+                return TaskCache.CompletedTask;
             }, testContext, listenOptions))
             {
                 using (var connection = server.CreateConnection())
@@ -2248,12 +2249,12 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
                 {
                     callOrder.Push(1);
                     onStartingTcs.SetResult(null);
-                    return Task.CompletedTask;
+                    return TaskCache.CompletedTask;
                 }, null);
                 context.Response.OnStarting(_ =>
                 {
                     callOrder.Push(2);
-                    return Task.CompletedTask;
+                    return TaskCache.CompletedTask;
                 }, null);
 
                 context.Response.ContentLength = response.Length;
@@ -2300,12 +2301,12 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
                 {
                     callOrder.Push(1);
                     onCompletedTcs.SetResult(null);
-                    return Task.CompletedTask;
+                    return TaskCache.CompletedTask;
                 }, null);
                 context.Response.OnCompleted(_ =>
                 {
                     callOrder.Push(2);
-                    return Task.CompletedTask;
+                    return TaskCache.CompletedTask;
                 }, null);
 
                 context.Response.ContentLength = response.Length;
