@@ -12,7 +12,6 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http;
 using Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Infrastructure;
 using Microsoft.AspNetCore.Testing;
-using Microsoft.Extensions.Internal;
 using Moq;
 using Xunit;
 using Xunit.Sdk;
@@ -350,7 +349,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
         }
 
         [Fact]
-        public async Task ConsumeAsyncCompletesPipeReader()
+        public async Task ConsumeAsyncConsumesAllRemainingInput()
         {
             using (var input = new TestInput())
             {
@@ -360,7 +359,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
 
                 await body.ConsumeAsync();
 
-                await Assert.ThrowsAsync<InvalidOperationException>(async () => await body.ReadAsync(new ArraySegment<byte>(new byte[1])));
+                Assert.Equal(0, await body.ReadAsync(new ArraySegment<byte>(new byte[1])));
             }
         }
 
@@ -398,7 +397,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
                     writeTcs.SetResult(buffer);
                     writeCount++;
                 })
-                .Returns(TaskCache.CompletedTask);
+                .Returns(Task.CompletedTask);
 
             using (var input = new TestInput())
             {
