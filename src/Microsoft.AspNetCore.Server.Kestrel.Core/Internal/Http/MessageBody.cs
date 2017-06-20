@@ -21,6 +21,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http
 
         private bool _send100Continue = true;
         private volatile bool _canceled;
+        private Task _pumpTask;
 
         protected MessageBody(Frame context)
         {
@@ -132,11 +133,6 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http
             }
         }
 
-        public void Cancel()
-        {
-            _canceled = true;
-        }
-
         public virtual async Task<int> ReadAsync(ArraySegment<byte> buffer, CancellationToken cancellationToken = default(CancellationToken))
         {
             TryInit();
@@ -205,19 +201,24 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http
         {
             TryInit();
 
-            try
+            ReadResult result;
+            do
             {
-                ReadResult result;
-                do
-                {
-                    result = await _context.RequestBodyPipe.Reader.ReadAsync();
-                    _context.RequestBodyPipe.Reader.Advance(result.Buffer.End);
-                } while (!result.IsCompleted);
-            }
-            finally
+                result = await _context.RequestBodyPipe.Reader.ReadAsync();
+                _context.RequestBodyPipe.Reader.Advance(result.Buffer.End);
+            } while (!result.IsCompleted);
+        }
+
+        public virtual Task StopAsync()
+        {
+            if (!_context.HasStartedConsumingRequestBody)
             {
-                _context.RequestBodyPipe.Reader.Complete();
+                return Task.CompletedTask;
             }
+
+            _canceled = true;
+            _context.Input.CancelPendingRead();
+            return _pumpTask;
         }
 
         protected void Copy(ReadableBuffer readableBuffer, WritableBuffer writableBuffer)
@@ -252,7 +253,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http
             {
                 OnReadStart();
                 _context.HasStartedConsumingRequestBody = true;
-                _ = PumpAsync();
+                _pumpTask = PumpAsync();
             }
         }
 
@@ -415,6 +416,11 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http
             }
 
             public override Task ConsumeAsync(CancellationToken cancellationToken = default(CancellationToken))
+            {
+                return Task.CompletedTask;
+            }
+
+            public override Task StopAsync()
             {
                 return Task.CompletedTask;
             }
