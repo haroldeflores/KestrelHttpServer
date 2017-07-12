@@ -25,8 +25,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core
         private readonly ITransportFactory _transportFactory;
 
         private bool _hasStarted;
-        private int _stopping;
-        private readonly TaskCompletionSource<object> _stoppedTcs = new TaskCompletionSource<object>();
+        private int _stopped;
 
         public KestrelServer(IOptions<KestrelServerOptions> options, ITransportFactory transportFactory, ILoggerFactory loggerFactory)
             : this(transportFactory, CreateServiceContext(options, loggerFactory))
@@ -155,46 +154,35 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core
         // Graceful shutdown if possible
         public async Task StopAsync(CancellationToken cancellationToken)
         {
-            if (Interlocked.Exchange(ref _stopping, 1) == 1)
+            if (Interlocked.Exchange(ref _stopped, 1) == 1)
             {
-                await _stoppedTcs.Task.ConfigureAwait(false);
                 return;
             }
 
-            try
+            var tasks = new Task[_transports.Count];
+            for (int i = 0; i < _transports.Count; i++)
             {
-                var tasks = new Task[_transports.Count];
-                for (int i = 0; i < _transports.Count; i++)
-                {
-                    tasks[i] = _transports[i].UnbindAsync();
-                }
-                await Task.WhenAll(tasks).ConfigureAwait(false);
-
-                if (!await ConnectionManager.CloseAllConnectionsAsync(cancellationToken).ConfigureAwait(false))
-                {
-                    Trace.NotAllConnectionsClosedGracefully();
-
-                    if (!await ConnectionManager.AbortAllConnectionsAsync().ConfigureAwait(false))
-                    {
-                        Trace.NotAllConnectionsAborted();
-                    }
-                }
-
-                for (int i = 0; i < _transports.Count; i++)
-                {
-                    tasks[i] = _transports[i].StopAsync();
-                }
-                await Task.WhenAll(tasks).ConfigureAwait(false);
-
-                _heartbeat.Dispose();
+                tasks[i] = _transports[i].UnbindAsync();
             }
-            catch (Exception ex)
+            await Task.WhenAll(tasks).ConfigureAwait(false);
+
+            if (!await ConnectionManager.CloseAllConnectionsAsync(cancellationToken).ConfigureAwait(false))
             {
-                _stoppedTcs.TrySetException(ex);
-                throw;
+                Trace.NotAllConnectionsClosedGracefully();
+
+                if (!await ConnectionManager.AbortAllConnectionsAsync().ConfigureAwait(false))
+                {
+                    Trace.NotAllConnectionsAborted();
+                }
             }
 
-            _stoppedTcs.TrySetResult(null);
+            for (int i = 0; i < _transports.Count; i++)
+            {
+                tasks[i] = _transports[i].StopAsync();
+            }
+            await Task.WhenAll(tasks).ConfigureAwait(false);
+
+            _heartbeat.Dispose();
         }
 
         // Ungraceful shutdown
