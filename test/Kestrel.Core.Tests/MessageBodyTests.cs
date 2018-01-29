@@ -5,6 +5,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -147,7 +148,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
 
                 input.Add("\r\r\r\nHello\r\n0\r\n\r\n");
 
-                Assert.Equal(5, await readTask.TimeoutAfter(TestConstants.DefaultTimeout));
+                Assert.Equal(5, await readTask.TimeoutAfter(TimeSpan.FromSeconds(10)));
                 Assert.Equal(0, await stream.ReadAsync(buffer, 0, buffer.Length));
 
                 await body.StopAsync();
@@ -445,23 +446,23 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
                 // The block returned by IncomingStart always has at least 2048 available bytes,
                 // so no need to bounds check in this test.
                 var bytes = Encoding.ASCII.GetBytes(data[0]);
-                var buffer = input.Application.Output.Alloc(2048);
+                var buffer = input.Application.Output.GetMemory(2028);
                 ArraySegment<byte> block;
-                Assert.True(buffer.Buffer.TryGetArray(out block));
+                Assert.True(MemoryMarshal.TryGetArray(buffer, out block));
                 Buffer.BlockCopy(bytes, 0, block.Array, block.Offset, bytes.Length);
-                buffer.Advance(bytes.Length);
-                await buffer.FlushAsync();
+                input.Application.Output.Advance(bytes.Length);
+                await input.Application.Output.FlushAsync();
 
                 // Verify the block passed to WriteAsync is the same one incoming data was written into.
                 Assert.Same(block.Array, await writeTcs.Task);
 
                 writeTcs = new TaskCompletionSource<byte[]>();
                 bytes = Encoding.ASCII.GetBytes(data[1]);
-                buffer = input.Application.Output.Alloc(2048);
-                Assert.True(buffer.Buffer.TryGetArray(out block));
+                buffer = input.Application.Output.GetMemory(2048);
+                Assert.True(MemoryMarshal.TryGetArray(buffer, out block));
                 Buffer.BlockCopy(bytes, 0, block.Array, block.Offset, bytes.Length);
-                buffer.Advance(bytes.Length);
-                await buffer.FlushAsync();
+                input.Application.Output.Advance(bytes.Length);
+                await input.Application.Output.FlushAsync();
 
                 Assert.Same(block.Array, await writeTcs.Task);
 
@@ -704,7 +705,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
 
                 input.Fin();
 
-                Assert.True(logEvent.Wait(TestConstants.DefaultTimeout));
+                Assert.True(logEvent.Wait(TimeSpan.FromSeconds(10)));
 
                 await body.StopAsync();
             }

@@ -37,11 +37,11 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
             {
                 await connection.SendEmptyGetAsKeepAlive(); ;
                 await connection.Receive("HTTP/1.1 200 OK");
-                Assert.True(await lockedTcs.Task.TimeoutAfter(TestConstants.DefaultTimeout));
+                Assert.True(await lockedTcs.Task.TimeoutAfter(TimeSpan.FromSeconds(10)));
                 requestTcs.TrySetResult(null);
             }
 
-            await releasedTcs.Task.TimeoutAfter(TestConstants.DefaultTimeout);
+            await releasedTcs.Task.TimeoutAfter(TimeSpan.FromSeconds(10));
         }
 
         [Fact]
@@ -85,7 +85,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
                     catch { }
 
                     // connection should close without sending any data
-                    await rejected.WaitForConnectionClose().TimeoutAfter(TestConstants.DefaultTimeout);
+                    await rejected.WaitForConnectionClose().TimeoutAfter(TimeSpan.FromSeconds(15));
                 }
             }
         }
@@ -124,7 +124,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
                         } catch { }
 
                         // connection should close without sending any data
-                        await connection.WaitForConnectionClose().TimeoutAfter(TestConstants.DefaultTimeout);
+                        await connection.WaitForConnectionClose().TimeoutAfter(TimeSpan.FromSeconds(15));
                     }
                 }
 

@@ -310,7 +310,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
                 using (var connection = server.CreateConnection())
                 {
                     // Wait until connection is established
-                    Assert.True(await connectionStarted.WaitAsync(TestConstants.DefaultTimeout));
+                    Assert.True(await connectionStarted.WaitAsync(TimeSpan.FromSeconds(10)));
 
                     // Force a reset
                     connection.Socket.LingerState = new LingerOption(true, 0);
@@ -320,7 +320,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
                 // This check MUST come before disposing the server, otherwise there's a race where the RST
                 // is still in flight when the connection is aborted, leading to the reset never being received
                 // and therefore not logged.
-                Assert.True(await connectionReset.WaitAsync(TestConstants.DefaultTimeout));
+                Assert.True(await connectionReset.WaitAsync(TimeSpan.FromSeconds(10)));
             }
 
             Assert.False(loggedHigherThanDebug);
@@ -388,7 +388,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
                 // This check MUST come before disposing the server, otherwise there's a race where the RST
                 // is still in flight when the connection is aborted, leading to the reset never being received
                 // and therefore not logged.
-                Assert.True(await connectionReset.WaitAsync(TestConstants.DefaultTimeout));
+                Assert.True(await connectionReset.WaitAsync(TimeSpan.FromSeconds(10)));
             }
 
             Assert.False(loggedHigherThanDebug);
@@ -445,7 +445,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
                     await connection.SendEmptyGet();
 
                     // Wait until connection is established
-                    Assert.True(await requestStarted.WaitAsync(TestConstants.DefaultTimeout), "request should have started");
+                    Assert.True(await requestStarted.WaitAsync(TimeSpan.FromSeconds(30)), "request should have started");
 
                     // Force a reset
                     connection.Socket.LingerState = new LingerOption(true, 0);
@@ -455,7 +455,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
                 // This check MUST come before disposing the server, otherwise there's a race where the RST
                 // is still in flight when the connection is aborted, leading to the reset never being received
                 // and therefore not logged.
-                Assert.True(await connectionReset.WaitAsync(TestConstants.DefaultTimeout), "Connection reset event should have been logged");
+                Assert.True(await connectionReset.WaitAsync(TimeSpan.FromSeconds(30)), "Connection reset event should have been logged");
                 connectionClosing.Release();
             }
 
@@ -523,7 +523,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
 
                     var token = context.RequestAborted;
                     token.Register(() => requestAborted.Release(2));
-                    await requestAborted.WaitAsync().TimeoutAfter(TestConstants.DefaultTimeout);
+                    await requestAborted.WaitAsync().TimeoutAfter(TimeSpan.FromSeconds(10));
                 }));
 
             using (var host = builder.Build())
@@ -536,7 +536,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
                     socket.Send(Encoding.ASCII.GetBytes("GET / HTTP/1.1\r\nHost:\r\n\r\n"));
                     await appStarted.WaitAsync();
                     socket.Shutdown(SocketShutdown.Send);
-                    await requestAborted.WaitAsync().TimeoutAfter(TestConstants.DefaultTimeout);
+                    await requestAborted.WaitAsync().TimeoutAfter(TimeSpan.FromSeconds(10));
                 }
             }
         }
@@ -620,9 +620,9 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
                         "",
                         "4",
                         "Done")
-                        .TimeoutAfter(TestConstants.DefaultTimeout);
+                        .TimeoutAfter(TimeSpan.FromSeconds(10));
 
-                    await Task.WhenAll(pathTcs.Task, rawTargetTcs.Task, queryTcs.Task).TimeoutAfter(TestConstants.DefaultTimeout);
+                    await Task.WhenAll(pathTcs.Task, rawTargetTcs.Task, queryTcs.Task).TimeoutAfter(TimeSpan.FromSeconds(30));
                     Assert.Equal(new PathString(expectedPath), pathTcs.Task.Result);
                     Assert.Equal(requestUrl, rawTargetTcs.Task.Result);
                     if (queryValue == null)
@@ -648,7 +648,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
             }))
             {
                 var requestId = await HttpClientSlim.GetStringAsync($"http://{server.EndPoint}")
-                    .TimeoutAfter(TestConstants.DefaultTimeout);
+                    .TimeoutAfter(TimeSpan.FromSeconds(10));
                 Assert.Equal(knownId, requestId);
             }
         }
@@ -689,7 +689,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
                            $"Date: {server.Context.DateHeaderValue}",
                            $"Content-Length: {identifierLength}",
                            "",
-                           "").TimeoutAfter(TestConstants.DefaultTimeout);
+                           "").TimeoutAfter(TimeSpan.FromSeconds(10));
 
                         var read = await connection.Reader.ReadAsync(buffer, 0, identifierLength);
                         Assert.Equal(identifierLength, read);
@@ -950,7 +950,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
             using (var server = new TestServer(async httpContext =>
             {
                 // This will hang if 0 content length is not assumed by the server
-                Assert.Equal(0, await httpContext.Request.Body.ReadAsync(new byte[1], 0, 1).TimeoutAfter(TestConstants.DefaultTimeout));
+                Assert.Equal(0, await httpContext.Request.Body.ReadAsync(new byte[1], 0, 1).TimeoutAfter(TimeSpan.FromSeconds(10)));
             }, testContext, listenOptions))
             {
                 using (var connection = server.CreateConnection())
@@ -1169,7 +1169,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
                 var read = 0;
                 while (read < message.Length)
                 {
-                    read += await duplexStream.ReadAsync(buffer, read, buffer.Length - read).TimeoutAfter(TestConstants.DefaultTimeout);
+                    read += await duplexStream.ReadAsync(buffer, read, buffer.Length - read).TimeoutAfter(TimeSpan.FromSeconds(10));
                 }
 
                 await duplexStream.WriteAsync(buffer, 0, read);
@@ -1476,7 +1476,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
                         "",
                         "a");
 
-                    Assert.True(appEvent.Wait(TestConstants.DefaultTimeout));
+                    Assert.True(appEvent.Wait(TimeSpan.FromSeconds(10)));
 
                     await Task.Delay(TimeSpan.FromSeconds(5));
 
