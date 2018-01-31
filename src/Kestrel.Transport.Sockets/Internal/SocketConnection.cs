@@ -57,14 +57,13 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Transport.Sockets.Internal
 
         public async Task StartAsync(IConnectionHandler connectionHandler)
         {
-            Exception sendError = null;
             try
             {
                 connectionHandler.OnConnection(this);
 
                 // Spawn send and receive logic
                 Task receiveTask = DoReceive();
-                Task<Exception> sendTask = DoSend();
+                Task sendTask = DoSend();
 
                 // If the sending task completes then close the receive
                 // We don't need to do this in the other direction because the kestrel
@@ -77,7 +76,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Transport.Sockets.Internal
 
                 // Now wait for both to complete
                 await receiveTask;
-                sendError = await sendTask;
+                await sendTask;
 
                 // Dispose the socket(should noop if already called)
                 _socket.Dispose();
@@ -85,11 +84,6 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Transport.Sockets.Internal
             catch (Exception ex)
             {
                 _trace.LogError(0, ex, $"Unexpected exception in {nameof(SocketConnection)}.{nameof(StartAsync)}.");
-            }
-            finally
-            {
-                // Complete the output after disposing the socket
-                Output.Complete(sendError);
             }
         }
 
@@ -187,7 +181,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Transport.Sockets.Internal
             }
         }
 
-        private async Task<Exception> DoSend()
+        private async Task DoSend()
         {
             Exception error = null;
 
@@ -239,6 +233,8 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Transport.Sockets.Internal
             }
             finally
             {
+                Output.Complete(error);
+
                 // Make sure to close the connection only after the _aborted flag is set.
                 // Without this, the RequestsCanBeAbortedMidRead test will sometimes fail when
                 // a BadHttpRequestException is thrown instead of a TaskCanceledException.
@@ -246,8 +242,6 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Transport.Sockets.Internal
                 _trace.ConnectionWriteFin(ConnectionId);
                 _socket.Shutdown(SocketShutdown.Both);
             }
-
-            return error;
         }
     }
 }

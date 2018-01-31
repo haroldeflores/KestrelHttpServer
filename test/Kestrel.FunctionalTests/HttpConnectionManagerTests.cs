@@ -50,14 +50,14 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
                 {
                     await connection.SendEmptyGet();
 
-                    Assert.True(await appStartedWh.WaitAsync(TestConstants.DefaultTimeout));
+                    Assert.True(await appStartedWh.WaitAsync(TimeSpan.FromSeconds(10)));
 
                     // Close connection without waiting for a response
                 }
 
                 var logWaitAttempts = 0;
 
-                for (; !await logWh.WaitAsync(TimeSpan.FromSeconds(1)) && logWaitAttempts < 30; logWaitAttempts++)
+                for (; !await logWh.WaitAsync(TimeSpan.FromSeconds(1)) && logWaitAttempts < 10; logWaitAttempts++)
                 {
                     GC.Collect();
                     GC.WaitForPendingFinalizers();
