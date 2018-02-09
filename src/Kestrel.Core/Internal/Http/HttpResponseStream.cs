@@ -158,7 +158,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http
                     }
                     break;
                 case HttpStreamState.Closed:
-                    throw new ObjectDisposedException(nameof(HttpResponseStream), CoreStrings.WritingToResponseBodyAfterResponseCompleted);
+                    throw new ObjectDisposedException(nameof(HttpResponseStream));
                 case HttpStreamState.Aborted:
                     if (cancellationToken.IsCancellationRequested)
                     {

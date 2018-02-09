@@ -148,7 +148,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
 
                 input.Add("\r\r\r\nHello\r\n0\r\n\r\n");
 
-                Assert.Equal(5, await readTask.TimeoutAfter(TestConstants.DefaultTimeout));
+                Assert.Equal(5, await readTask.TimeoutAfter(TimeSpan.FromSeconds(10)));
                 Assert.Equal(0, await stream.ReadAsync(buffer, 0, buffer.Length));
 
                 await body.StopAsync();
@@ -705,7 +705,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
 
                 input.Fin();
 
-                Assert.True(logEvent.Wait(TestConstants.DefaultTimeout));
+                Assert.True(logEvent.Wait(TimeSpan.FromSeconds(10)));
 
                 await body.StopAsync();
             }
