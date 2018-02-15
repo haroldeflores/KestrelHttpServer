@@ -533,7 +533,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http
                             await ProduceEnd();
 
                             // ForZeroContentLength does not complete the reader nor the writer
-                            if (!messageBody.IsEmpty)
+                            if (!messageBody.IsEmpty && _keepAlive)
                             {
                                 // Finish reading the request body in case the app did not.
                                 await messageBody.ConsumeAsync();
@@ -875,7 +875,6 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http
             var responseHeaders = HttpResponseHeaders;
 
             if (!HttpMethods.IsHead(Method) &&
-                StatusCode != StatusCodes.Status304NotModified &&
                 !responseHeaders.HasTransferEncoding &&
                 responseHeaders.ContentLength.HasValue &&
                 _responseBytesWritten < responseHeaders.ContentLength.Value)

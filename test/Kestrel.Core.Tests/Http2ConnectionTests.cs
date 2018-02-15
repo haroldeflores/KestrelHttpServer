@@ -94,7 +94,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
         private static readonly byte[] _maxData = Encoding.ASCII.GetBytes(new string('a', Http2Frame.MinAllowedMaxFrameSize));
 
         private readonly MemoryPool _memoryPool = new MemoryPool();
-        private readonly DuplexPipe.DuplexPipePair _pair;
+        private readonly (IDuplexPipe Transport, IDuplexPipe Application) _pair;
         private readonly TestApplicationErrorLogger _logger;
         private readonly Http2ConnectionContext _connectionContext;
         private readonly Http2Connection _connection;
@@ -122,7 +122,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
 
         public Http2ConnectionTests()
         {
-            _pair = DuplexPipe.CreateConnectionPair(_memoryPool);
+            _pair = PipeFactory.CreateConnectionPair(_memoryPool);
 
             _noopApplication = context => Task.CompletedTask;
 
@@ -192,7 +192,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
                     sem.Release();
                 });
 
-                await sem.WaitAsync().TimeoutAfter(TestConstants.DefaultTimeout);
+                await sem.WaitAsync().TimeoutAfter(TimeSpan.FromSeconds(10));
             };
 
             _largeHeadersApplication = context =>
@@ -220,7 +220,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
                     sem.Release();
                 });
 
-                await sem.WaitAsync().TimeoutAfter(TestConstants.DefaultTimeout);
+                await sem.WaitAsync().TimeoutAfter(TimeSpan.FromSeconds(10));
 
                 _runningStreams[streamIdFeature.StreamId].TrySetResult(null);
             };
@@ -240,7 +240,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
                     sem.Release();
                 });
 
-                await sem.WaitAsync().TimeoutAfter(TestConstants.DefaultTimeout);
+                await sem.WaitAsync().TimeoutAfter(TimeSpan.FromSeconds(10));
 
                 await context.Response.Body.FlushAsync();
 
@@ -2133,7 +2133,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
 
         private Task WaitForAllStreamsAsync()
         {
-            return Task.WhenAll(_runningStreams.Values.Select(tcs => tcs.Task)).TimeoutAfter(TestConstants.DefaultTimeout);
+            return Task.WhenAll(_runningStreams.Values.Select(tcs => tcs.Task)).TimeoutAfter(TimeSpan.FromSeconds(30));
         }
 
         private async Task SendAsync(ArraySegment<byte> span)

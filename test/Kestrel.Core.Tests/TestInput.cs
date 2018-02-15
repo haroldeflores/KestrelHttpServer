@@ -20,7 +20,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
         public TestInput()
         {
             _memoryPool = new MemoryPool();
-            var pair = DuplexPipe.CreateConnectionPair(_memoryPool);
+            var pair = PipeFactory.CreateConnectionPair(_memoryPool);
             Transport = pair.Transport;
             Application = pair.Application;
 

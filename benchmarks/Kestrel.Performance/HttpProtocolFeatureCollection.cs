@@ -78,7 +78,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Performance
         public HttpProtocolFeatureCollection()
         {
             var memoryPool = new MemoryPool();
-            var pair = DuplexPipe.CreateConnectionPair(memoryPool);
+            var pair = PipeFactory.CreateConnectionPair(memoryPool);
 
             var serviceContext = new ServiceContext
             {
