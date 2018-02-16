@@ -5,7 +5,6 @@ using System;
 using System.Buffers;
 using System.Collections;
 using System.Collections.Generic;
-using System.Collections.Sequences;
 using System.IO;
 using System.IO.Pipelines;
 using System.Linq;
@@ -41,7 +40,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
         public Http1ConnectionTests()
         {
             _pipelineFactory = new MemoryPool();
-            var pair = PipeFactory.CreateConnectionPair(_pipelineFactory);
+            var pair = DuplexPipe.CreateConnectionPair(_pipelineFactory);
 
             _transport = pair.Transport;
             _application = pair.Application;
@@ -589,7 +588,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
             _http1Connection.StopProcessingNextRequest();
             Assert.IsNotType<Task<Task>>(requestProcessingTask);
 
-            await requestProcessingTask.TimeoutAfter(TimeSpan.FromSeconds(10));
+            await requestProcessingTask.TimeoutAfter(TestConstants.DefaultTimeout);
             _application.Output.Complete();
         }
 
@@ -713,21 +712,21 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
             var requestProcessingTask = _http1Connection.ProcessRequestsAsync<object>(null);
 
             await _application.Output.WriteAsync(Encoding.ASCII.GetBytes("GET / HTTP/1.0\r\n"));
-            await WaitForCondition(TimeSpan.FromSeconds(1), () => _http1Connection.RequestHeaders != null);
+            await WaitForCondition(TestConstants.DefaultTimeout, () => _http1Connection.RequestHeaders != null);
             Assert.Equal(0, _http1Connection.RequestHeaders.Count);
 
             await _application.Output.WriteAsync(Encoding.ASCII.GetBytes(headers0));
-            await WaitForCondition(TimeSpan.FromSeconds(1), () => _http1Connection.RequestHeaders.Count >= header0Count);
+            await WaitForCondition(TestConstants.DefaultTimeout, () => _http1Connection.RequestHeaders.Count >= header0Count);
             Assert.Equal(header0Count, _http1Connection.RequestHeaders.Count);
 
             await _application.Output.WriteAsync(Encoding.ASCII.GetBytes(headers1));
-            await WaitForCondition(TimeSpan.FromSeconds(1), () => _http1Connection.RequestHeaders.Count >= header0Count + header1Count);
+            await WaitForCondition(TestConstants.DefaultTimeout, () => _http1Connection.RequestHeaders.Count >= header0Count + header1Count);
             Assert.Equal(header0Count + header1Count, _http1Connection.RequestHeaders.Count);
 
             await _application.Output.WriteAsync(Encoding.ASCII.GetBytes("\r\n"));
             Assert.Equal(header0Count + header1Count, _http1Connection.RequestHeaders.Count);
 
-            await requestProcessingTask.TimeoutAfter(TimeSpan.FromSeconds(10));
+            await requestProcessingTask.TimeoutAfter(TestConstants.DefaultTimeout);
         }
 
         [Theory]
@@ -747,7 +746,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
             var requestProcessingTask = _http1Connection.ProcessRequestsAsync<object>(null);
 
             await _application.Output.WriteAsync(Encoding.ASCII.GetBytes("GET / HTTP/1.0\r\n"));
-            await WaitForCondition(TimeSpan.FromSeconds(1), () => _http1Connection.RequestHeaders != null);
+            await WaitForCondition(TestConstants.DefaultTimeout, () => _http1Connection.RequestHeaders != null);
             Assert.Equal(0, _http1Connection.RequestHeaders.Count);
 
             var newRequestHeaders = new RequestHeadersWrapper(_http1Connection.RequestHeaders);
@@ -755,12 +754,12 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
             Assert.Same(newRequestHeaders, _http1Connection.RequestHeaders);
 
             await _application.Output.WriteAsync(Encoding.ASCII.GetBytes(headers0));
-            await WaitForCondition(TimeSpan.FromSeconds(1), () => _http1Connection.RequestHeaders.Count >= header0Count);
+            await WaitForCondition(TestConstants.DefaultTimeout, () => _http1Connection.RequestHeaders.Count >= header0Count);
             Assert.Same(newRequestHeaders, _http1Connection.RequestHeaders);
             Assert.Equal(header0Count, _http1Connection.RequestHeaders.Count);
 
             await _application.Output.WriteAsync(Encoding.ASCII.GetBytes(headers1));
-            await WaitForCondition(TimeSpan.FromSeconds(1), () => _http1Connection.RequestHeaders.Count >= header0Count + header1Count);
+            await WaitForCondition(TestConstants.DefaultTimeout, () => _http1Connection.RequestHeaders.Count >= header0Count + header1Count);
             Assert.Same(newRequestHeaders, _http1Connection.RequestHeaders);
             Assert.Equal(header0Count + header1Count, _http1Connection.RequestHeaders.Count);
 
@@ -790,6 +789,26 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
             // Assert
             var ex = Assert.Throws<ArgumentOutOfRangeException>(() => ((IHttpMaxRequestBodySizeFeature)_http1Connection).MaxRequestBodySize = -1);
             Assert.StartsWith(CoreStrings.NonNegativeNumberOrNullRequired, ex.Message);
+        }
+
+        [Fact]
+        public async Task ConsumesRequestWhenApplicationDoesNotConsumeIt()
+        {
+            var httpApplication = new DummyApplication(async context =>
+            {
+                var buffer = new byte[10];
+                await context.Response.Body.WriteAsync(buffer, 0, 10);
+            });
+            var mockMessageBody = new Mock<MessageBody>(null);
+            _http1Connection.NextMessageBody = mockMessageBody.Object;
+
+            var requestProcessingTask = _http1Connection.ProcessRequestsAsync(httpApplication);
+            
+            var data = Encoding.ASCII.GetBytes("POST / HTTP/1.1\r\nHost:\r\nConnection: close\r\ncontent-length: 1\r\n\r\n");
+            await _application.Output.WriteAsync(data);
+            await requestProcessingTask.TimeoutAfter(TestConstants.DefaultTimeout);
+
+            mockMessageBody.Verify(body => body.ConsumeAsync(), Times.Once);
         }
 
         private static async Task WaitForCondition(TimeSpan timeout, Func<bool> condition)

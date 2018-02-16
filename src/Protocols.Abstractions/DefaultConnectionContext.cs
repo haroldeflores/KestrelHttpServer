@@ -1,5 +1,4 @@
-﻿using System.Buffers;
-using System.IO.Pipelines;
+﻿using System.IO.Pipelines;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.Protocols.Features;
 
@@ -27,8 +26,6 @@ namespace Microsoft.AspNetCore.Protocols
         }
 
         public override IFeatureCollection Features => _features.Collection;
-
-        public override MemoryPool MemoryPool => ConnectionTransportFeature.MemoryPool;
 
         public override IDuplexPipe Transport
         {
