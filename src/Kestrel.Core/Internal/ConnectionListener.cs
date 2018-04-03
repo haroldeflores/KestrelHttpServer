@@ -86,8 +86,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal
             writerScheduler: writerScheduler,
             pauseWriterThreshold: serviceContext.ServerOptions.Limits.MaxRequestBufferSize ?? 0,
             resumeWriterThreshold: serviceContext.ServerOptions.Limits.MaxRequestBufferSize ?? 0,
-            useSynchronizationContext: false,
-            minimumSegmentSize: KestrelMemoryPool.MinimumSegmentSize
+            useSynchronizationContext: false
         );
 
         internal static PipeOptions GetOutputPipeOptions(ServiceContext serviceContext, MemoryPool<byte> memoryPool, PipeScheduler readerScheduler) => new PipeOptions
@@ -97,8 +96,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal
             writerScheduler: serviceContext.Scheduler,
             pauseWriterThreshold: GetOutputResponseBufferSize(serviceContext),
             resumeWriterThreshold: GetOutputResponseBufferSize(serviceContext),
-            useSynchronizationContext: false,
-            minimumSegmentSize: KestrelMemoryPool.MinimumSegmentSize
+            useSynchronizationContext: false
         );
 
         private static long GetOutputResponseBufferSize(ServiceContext serviceContext)
