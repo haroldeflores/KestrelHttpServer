@@ -60,11 +60,13 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Transport.Sockets.Internal
         public override PipeScheduler InputWriterScheduler => _scheduler;
         public override PipeScheduler OutputReaderScheduler => _scheduler;
 
-        public async Task StartAsync()
+        public async Task StartAsync(IConnectionDispatcher connectionDispatcher)
         {
             Exception sendError = null;
             try
             {
+                connectionDispatcher.OnConnection(this);
+
                 // Spawn send and receive logic
                 Task receiveTask = DoReceive();
                 Task<Exception> sendTask = DoSend();
