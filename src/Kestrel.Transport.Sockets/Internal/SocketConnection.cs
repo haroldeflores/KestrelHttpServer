@@ -9,6 +9,7 @@ using System.IO.Pipelines;
 using System.Net;
 using System.Net.Sockets;
 using System.Runtime.InteropServices;
+using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Connections;
 using Microsoft.AspNetCore.Server.Kestrel.Transport.Abstractions.Internal;
@@ -19,15 +20,17 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Transport.Sockets.Internal
     internal sealed class SocketConnection : TransportConnection
     {
         private static readonly int MinAllocBufferSize = KestrelMemoryPool.MinimumSegmentSize / 2;
-        private static readonly bool IsWindows = RuntimeInformation.IsOSPlatform(OSPlatform.Windows);
 
         private readonly Socket _socket;
         private readonly PipeScheduler _scheduler;
         private readonly ISocketsTrace _trace;
         private readonly SocketReceiver _receiver;
         private readonly SocketSender _sender;
+        private readonly CancellationTokenSource _connectionClosedTokenSource = new CancellationTokenSource();
 
+        private readonly object _shutdownLock = new object();
         private volatile bool _aborted;
+        private long _totalBytesWritten;
 
         internal SocketConnection(Socket socket, MemoryPool<byte> memoryPool, PipeScheduler scheduler, ISocketsTrace trace)
         {
@@ -49,53 +52,45 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Transport.Sockets.Internal
             RemoteAddress = remoteEndPoint.Address;
             RemotePort = remoteEndPoint.Port;
 
-            // On *nix platforms, Sockets already dispatches to the ThreadPool.
-            var awaiterScheduler = IsWindows ? _scheduler : PipeScheduler.Inline;
+            ConnectionClosed = _connectionClosedTokenSource.Token;
 
-            _receiver = new SocketReceiver(_socket, awaiterScheduler);
-            _sender = new SocketSender(_socket, awaiterScheduler);
+            _receiver = new SocketReceiver(_socket, _scheduler);
+            _sender = new SocketSender(_socket, _scheduler);
         }
 
         public override MemoryPool<byte> MemoryPool { get; }
         public override PipeScheduler InputWriterScheduler => _scheduler;
         public override PipeScheduler OutputReaderScheduler => _scheduler;
+        public override long TotalBytesWritten => Interlocked.Read(ref _totalBytesWritten);
 
-        public async Task StartAsync()
+        public async Task StartAsync(IConnectionDispatcher connectionDispatcher)
         {
-            Exception sendError = null;
             try
             {
-                // Spawn send and receive logic
-                Task receiveTask = DoReceive();
-                Task<Exception> sendTask = DoSend();
+                connectionDispatcher.OnConnection(this);
 
-                // If the sending task completes then close the receive
-                // We don't need to do this in the other direction because the kestrel
-                // will trigger the output closing once the input is complete.
-                if (await Task.WhenAny(receiveTask, sendTask) == sendTask)
-                {
-                    // Tell the reader it's being aborted
-                    _socket.Dispose();
-                }
+                // Spawn send and receive logic
+                var receiveTask = DoReceive();
+                var sendTask = DoSend();
 
                 // Now wait for both to complete
                 await receiveTask;
-                sendError = await sendTask;
+                await sendTask;
 
-                // Dispose the socket(should noop if already called)
-                _socket.Dispose();
                 _receiver.Dispose();
                 _sender.Dispose();
+                ThreadPool.QueueUserWorkItem(state => ((SocketConnection)state).CancelConnectionClosedToken(), this);
             }
             catch (Exception ex)
             {
                 _trace.LogError(0, ex, $"Unexpected exception in {nameof(SocketConnection)}.{nameof(StartAsync)}.");
             }
-            finally
-            {
-                // Complete the output after disposing the socket
-                Output.Complete(sendError);
-            }
+        }
+
+        public override void Abort()
+        {
+            // Try to gracefully close the socket to match libuv behavior.
+            Shutdown();
         }
 
         private async Task DoReceive()
@@ -190,7 +185,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Transport.Sockets.Internal
             }
         }
 
-        private async Task<Exception> DoSend()
+        private async Task DoSend()
         {
             Exception error = null;
 
@@ -216,15 +211,11 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Transport.Sockets.Internal
             }
             finally
             {
-                // Make sure to close the connection only after the _aborted flag is set.
-                // Without this, the RequestsCanBeAbortedMidRead test will sometimes fail when
-                // a BadHttpRequestException is thrown instead of a TaskCanceledException.
-                _aborted = true;
-                _trace.ConnectionWriteFin(ConnectionId);
-                _socket.Shutdown(SocketShutdown.Both);
-            }
+                Shutdown();
 
-            return error;
+                // Complete the output after disposing the socket
+                Output.Complete(error);
+            }
         }
 
         private async Task ProcessSends()
@@ -247,12 +238,48 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Transport.Sockets.Internal
                     await _sender.SendAsync(buffer);
                 }
 
+                // This is not interlocked because there could be a concurrent writer.
+                // Instead it's to prevent read tearing on 32-bit systems.
+                Interlocked.Add(ref _totalBytesWritten, buffer.Length);
+
                 Output.AdvanceTo(end);
 
                 if (isCompleted)
                 {
                     break;
                 }
+            }
+        }
+
+        private void Shutdown()
+        {
+            lock (_shutdownLock)
+            {
+                if (!_aborted)
+                {
+                    // Make sure to close the connection only after the _aborted flag is set.
+                    // Without this, the RequestsCanBeAbortedMidRead test will sometimes fail when
+                    // a BadHttpRequestException is thrown instead of a TaskCanceledException.
+                    _aborted = true;
+                    _trace.ConnectionWriteFin(ConnectionId);
+
+                    // Try to gracefully close the socket even for aborts to match libuv behavior.
+                    _socket.Shutdown(SocketShutdown.Both);
+                    _socket.Dispose();
+                }
+            }
+        }
+
+        private void CancelConnectionClosedToken()
+        {
+            try
+            {
+                _connectionClosedTokenSource.Cancel();
+                _connectionClosedTokenSource.Dispose();
+            }
+            catch (Exception ex)
+            {
+                _trace.LogError(0, ex, $"Unexpected exception in {nameof(SocketConnection)}.{nameof(CancelConnectionClosedToken)}.");
             }
         }
     }
