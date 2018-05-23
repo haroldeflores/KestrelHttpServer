@@ -145,7 +145,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
         public async Task OnCompleteCalledEvenWhenOnStartingNotCalled()
         {
             var onStartingCalled = false;
-            var onCompletedTcs = new TaskCompletionSource<object>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var onCompletedTcs = new TaskCompletionSource<object>();
 
             var hostBuilder = TransportSelector.GetWebHostBuilder()
                 .UseKestrel()
@@ -176,7 +176,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
 
                     Assert.Equal(HttpStatusCode.InternalServerError, response.StatusCode);
                     Assert.False(onStartingCalled);
-                    await onCompletedTcs.Task.DefaultTimeout();
+                    await onCompletedTcs.Task.TimeoutAfter(TestConstants.DefaultTimeout);
                 }
             }
         }
@@ -341,7 +341,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
         [Fact]
         public async Task OnCompletedShouldNotBlockAResponse()
         {
-            var delayTcs = new TaskCompletionSource<object>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var delayTcs = new TaskCompletionSource<object>();
             var hostBuilder = TransportSelector.GetWebHostBuilder()
                 .UseKestrel()
                 .UseUrls("http://127.0.0.1:0/")
@@ -375,7 +375,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
         [Fact]
         public async Task InvalidChunkedEncodingInRequestShouldNotBlockOnCompleted()
         {
-            var onCompletedTcs = new TaskCompletionSource<object>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var onCompletedTcs = new TaskCompletionSource<object>();
 
             using (var server = new TestServer(httpContext =>
             {
@@ -403,7 +403,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
                 }
             }
 
-            await onCompletedTcs.Task.DefaultTimeout();
+            await onCompletedTcs.Task.TimeoutAfter(TestConstants.DefaultTimeout);
         }
 
         private static async Task ResponseStatusCodeSetBeforeHttpContextDispose(
@@ -418,7 +418,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
             mockHttpContextFactory.Setup(f => f.Create(It.IsAny<IFeatureCollection>()))
                 .Returns<IFeatureCollection>(fc => new DefaultHttpContext(fc));
 
-            var disposedTcs = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var disposedTcs = new TaskCompletionSource<int>();
             mockHttpContextFactory.Setup(f => f.Dispose(It.IsAny<HttpContext>()))
                 .Callback<HttpContext>(c =>
                 {
@@ -479,7 +479,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
                     }
                 }
 
-                var disposedStatusCode = await disposedTcs.Task.DefaultTimeout();
+                var disposedStatusCode = await disposedTcs.Task.TimeoutAfter(TestConstants.DefaultTimeout);
                 Assert.Equal(expectedServerStatusCode, (HttpStatusCode)disposedStatusCode);
             }
 
@@ -619,7 +619,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
         {
             const string response = "hello, world";
 
-            var logTcs = new TaskCompletionSource<object>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var logTcs = new TaskCompletionSource<object>();
             var mockKestrelTrace = new Mock<IKestrelTrace>();
             mockKestrelTrace
                 .Setup(trace => trace.ConnectionHeadResponseBodyWrite(It.IsAny<string>(), response.Length))
@@ -647,7 +647,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
                     // Wait for message to be logged before disposing the socket.
                     // Disposing the socket will abort the connection and HttpProtocol._requestAborted
                     // might be 1 by the time ProduceEnd() gets called and the message is logged.
-                    await logTcs.Task.DefaultTimeout();
+                    await logTcs.Task.TimeoutAfter(TestConstants.DefaultTimeout);
                 }
             }
 
@@ -685,7 +685,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
                         "",
                         "hello,");
 
-                    await connection.WaitForConnectionClose().DefaultTimeout();
+                    await connection.WaitForConnectionClose().TimeoutAfter(TestConstants.DefaultTimeout);
                 }
             }
 
@@ -808,7 +808,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
         [Fact]
         public async Task WhenAppWritesLessThanContentLengthErrorLogged()
         {
-            var logTcs = new TaskCompletionSource<object>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var logTcs = new TaskCompletionSource<object>();
             var mockTrace = new Mock<IKestrelTrace>();
             mockTrace
                 .Setup(trace => trace.ApplicationError(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<InvalidOperationException>()))
@@ -843,10 +843,10 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
                         "hello, world");
 
                     // Wait for error message to be logged.
-                    await logTcs.Task.DefaultTimeout();
+                    await logTcs.Task.TimeoutAfter(TestConstants.DefaultTimeout);
 
                     // The server should close the connection in this situation.
-                    await connection.WaitForConnectionClose().DefaultTimeout();
+                    await connection.WaitForConnectionClose().TimeoutAfter(TestConstants.DefaultTimeout);
                 }
             }
 
@@ -1182,7 +1182,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
         {
             var connectionClosed = new ManualResetEventSlim();
             var requestStarted = new ManualResetEventSlim();
-            var tcs = new TaskCompletionSource<object>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var tcs = new TaskCompletionSource<object>();
 
             using (var server = new TestServer(async httpContext =>
             {
@@ -1210,12 +1210,12 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
 
                     requestStarted.Wait();
                     connection.Shutdown(SocketShutdown.Send);
-                    await connection.WaitForConnectionClose().DefaultTimeout();
+                    await connection.WaitForConnectionClose().TimeoutAfter(TestConstants.DefaultTimeout);
                 }
 
                 connectionClosed.Set();
 
-                await tcs.Task.DefaultTimeout();
+                await tcs.Task.TimeoutAfter(TestConstants.DefaultTimeout);
             }
         }
 
@@ -1249,7 +1249,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
                         "Transfer-Encoding: chunked",
                         "",
                         "gg");
-                    await responseWritten.WaitAsync().DefaultTimeout();
+                    await responseWritten.WaitAsync().TimeoutAfter(TestConstants.DefaultTimeout);
                     await connection.ReceiveEnd(
                         "HTTP/1.1 400 Bad Request",
                         $"Date: {server.Context.DateHeaderValue}",
@@ -1860,7 +1860,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
 
             using (var server = new TestServer(async httpContext =>
             {
-                Assert.Equal(0, await httpContext.Request.Body.ReadAsync(new byte[1], 0, 1).DefaultTimeout());
+                Assert.Equal(0, await httpContext.Request.Body.ReadAsync(new byte[1], 0, 1).TimeoutAfter(TestConstants.DefaultTimeout));
             }, testContext, listenOptions))
             {
                 using (var connection = server.CreateConnection())
@@ -2279,7 +2279,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
             // Ensure string is long enough to disable write-behind buffering
             var largeString = new string('a', maxBytesPreCompleted + 1);
 
-            var writeTcs = new TaskCompletionSource<object>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var writeTcs = new TaskCompletionSource<object>();
             var requestAbortedWh = new ManualResetEventSlim();
             var requestStartWh = new ManualResetEventSlim();
 
@@ -2321,7 +2321,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
 
                 // Write failed - can throw TaskCanceledException or OperationCanceledException,
                 // dependending on how far the canceled write goes.
-                await Assert.ThrowsAnyAsync<OperationCanceledException>(async () => await writeTcs.Task).DefaultTimeout();
+                await Assert.ThrowsAnyAsync<OperationCanceledException>(async () => await writeTcs.Task).TimeoutAfter(TestConstants.DefaultTimeout);
 
                 // RequestAborted tripped
                 Assert.True(requestAbortedWh.Wait(TestConstants.DefaultTimeout));
@@ -2333,12 +2333,12 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
         public async Task WritingToConnectionAfterUnobservedCloseTriggersRequestAbortedToken(ListenOptions listenOptions)
         {
             const int connectionPausedEventId = 4;
-            const int maxRequestBufferSize = 4096;
+            const int maxRequestBufferSize = 2048;
 
             var requestAborted = false;
-            var readCallbackUnwired = new TaskCompletionSource<object>(TaskCreationOptions.RunContinuationsAsynchronously);
-            var clientClosedConnection = new TaskCompletionSource<object>(TaskCreationOptions.RunContinuationsAsynchronously);
-            var writeTcs = new TaskCompletionSource<object>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var readCallbackUnwired = new TaskCompletionSource<object>(TaskContinuationOptions.RunContinuationsAsynchronously);
+            var clientClosedConnection = new TaskCompletionSource<object>(TaskContinuationOptions.RunContinuationsAsynchronously);
+            var writeTcs = new TaskCompletionSource<Exception>(TaskContinuationOptions.RunContinuationsAsynchronously);
 
             var mockKestrelTrace = new Mock<KestrelTrace>(Logger) { CallBase = true };
             var mockLogger = new Mock<ILogger>();
@@ -2380,7 +2380,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
                 }
             };
 
-            var scratchBuffer = new byte[maxRequestBufferSize * 8];
+            var scratchBuffer = new byte[4096];
 
             using (var server = new TestServer(async context =>
             {
@@ -2401,7 +2401,9 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
                 }
                 catch (Exception ex)
                 {
-                    writeTcs.SetException(ex);
+                    // TaskContinuationOptions.RunContinuationsAsynchronously sometimes runs inline anyway in
+                    // situations such as this where the awaiter starts awaiting right when SetResult is called.
+                    _ = Task.Run(() => writeTcs.SetException(ex));
                     throw;
                 }
 
@@ -2420,12 +2422,12 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
                     var ignore = connection.Stream.WriteAsync(scratchBuffer, 0, scratchBuffer.Length);
 
                     // Wait until the read callback is no longer hooked up so that the connection disconnect isn't observed.
-                    await readCallbackUnwired.Task.DefaultTimeout();
+                    await readCallbackUnwired.Task.TimeoutAfter(TestConstants.DefaultTimeout);
                 }
 
                 clientClosedConnection.SetResult(null);
 
-                await Assert.ThrowsAnyAsync<OperationCanceledException>(() => writeTcs.Task).DefaultTimeout();
+                await Assert.ThrowsAnyAsync<OperationCanceledException>(() => writeTcs.Task).TimeoutAfter(TestConstants.DefaultTimeout);
             }
 
             mockKestrelTrace.Verify(t => t.ConnectionStop(It.IsAny<string>()), Times.Once());
@@ -2436,15 +2438,18 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
         [MemberData(nameof(ConnectionAdapterData))]
         public async Task AppCanHandleClientAbortingConnectionMidResponse(ListenOptions listenOptions)
         {
-            const int connectionResetEventId = 19;
-            const int connectionFinEventId = 6;
-            //const int connectionStopEventId = 2;
-
             const int responseBodySegmentSize = 65536;
             const int responseBodySegmentCount = 100;
+            const int responseBodySize = responseBodySegmentSize * responseBodySegmentCount;
 
-            var appCompletedTcs = new TaskCompletionSource<object>(TaskCreationOptions.RunContinuationsAsynchronously);
             var requestAborted = false;
+            var appCompletedTcs = new TaskCompletionSource<object>(TaskContinuationOptions.RunContinuationsAsynchronously);
+
+            var mockKestrelTrace = new Mock<KestrelTrace>(Logger) { CallBase = true };
+            var testContext = new TestServiceContext()
+            {
+                Log = mockKestrelTrace.Object,
+            };
 
             var scratchBuffer = new byte[responseBodySegmentSize];
 
@@ -2455,14 +2460,25 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
                     requestAborted = true;
                 });
 
-                for (var i = 0; i < responseBodySegmentCount; i++)
+                context.Response.ContentLength = responseBodySize;
+
+                try
                 {
-                    await context.Response.Body.WriteAsync(scratchBuffer, 0, scratchBuffer.Length);
-                    await Task.Delay(10);
+                    for (var i = 0; i < responseBodySegmentCount; i++)
+                    {
+                        await context.Response.Body.WriteAsync(scratchBuffer, 0, scratchBuffer.Length);
+                        await Task.Delay(10);
+                    }
                 }
-           
-                appCompletedTcs.SetResult(null);
-            }, new TestServiceContext(LoggerFactory), listenOptions))
+                finally
+                {
+                    // WriteAsync shouldn't throw without a CancellationToken passed in. Unfortunately a ECONNRESET UvException sometimes gets thrown.
+                    // This will be fixed by https://github.com/aspnet/KestrelHttpServer/pull/2547
+                    // TaskContinuationOptions.RunContinuationsAsynchronously sometimes runs inline anyway in
+                    // situations such as this where the awaiter starts awaiting right when SetResult is called.
+                    _ = Task.Run(() => appCompletedTcs.SetResult(null));
+                }
+            }, testContext, listenOptions))
             {
                 using (var connection = server.CreateConnection())
                 {
@@ -2472,69 +2488,23 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
                         "",
                         "");
 
+                    var readCount = 0;
+
                     // Read just part of the response and close the connection.
                     // https://github.com/aspnet/KestrelHttpServer/issues/2554
-                    await connection.Stream.ReadAsync(scratchBuffer, 0, scratchBuffer.Length);
-
-                    connection.Reset();
-                }
-
-                await appCompletedTcs.Task.DefaultTimeout();
-
-                // After the app is done with the write loop, the connection reset should be logged.
-                // On Linux and macOS, the connection close is still sometimes observed as a FIN despite the LingerState.
-                var presShutdownTransportLogs = TestSink.Writes.Where(
-                    w => w.LoggerName == "Microsoft.AspNetCore.Server.Kestrel.Transport.Libuv" ||
-                         w.LoggerName == "Microsoft.AspNetCore.Server.Kestrel.Transport.Sockets");
-                var connectionResetLogs = presShutdownTransportLogs.Where(
-                    w => w.EventId == connectionResetEventId ||
-                         (!TestPlatformHelper.IsWindows && w.EventId == connectionFinEventId));
-
-                Assert.NotEmpty(connectionResetLogs);
-            }
-
-            // TODO: Figure out what the following assertion is flaky. The server shouldn't shutdown before all
-            // the connections are closed, yet sometimes the connection stop log isn't observed here.
-            //var coreLogs = TestSink.Writes.Where(w => w.LoggerName == "Microsoft.AspNetCore.Server.Kestrel");
-            //Assert.Single(coreLogs.Where(w => w.EventId == connectionStopEventId));
-
-            Assert.True(requestAborted, "RequestAborted token didn't fire.");
-
-            var transportLogs = TestSink.Writes.Where(w => w.LoggerName == "Microsoft.AspNetCore.Server.Kestrel.Transport.Libuv" ||
-                                                           w.LoggerName == "Microsoft.AspNetCore.Server.Kestrel.Transport.Sockets");
-            Assert.Empty(transportLogs.Where(w => w.LogLevel > LogLevel.Debug));
-        }
-
-        [Theory]
-        [MemberData(nameof(ConnectionAdapterData))]
-        public async Task ClientAbortingConnectionImmediatelyIsNotLoggedHigherThanDebug(ListenOptions listenOptions)
-        {
-            // Attempt multiple connections to be extra sure the resets are consistently logged appropriately.
-            const int numConnections = 10;
-
-            // There's not guarantee that the app even gets invoked in this test. The connection reset can be observed
-            // as early as accept.
-            using (var server = new TestServer(context => Task.CompletedTask, new TestServiceContext(LoggerFactory), listenOptions))
-            {
-                for (var i = 0; i < numConnections; i++)
-                {
-                    using (var connection = server.CreateConnection())
+                    for (var i = 0; i < responseBodySegmentCount / 10; i++)
                     {
-                        await connection.Send(
-                            "GET / HTTP/1.1",
-                            "Host:",
-                            "",
-                            "");
-
-                        connection.Reset();
+                        readCount += await connection.Stream.ReadAsync(scratchBuffer, 0, scratchBuffer.Length);
                     }
+
+                    connection.Socket.Shutdown(SocketShutdown.Send);
+
+                    await appCompletedTcs.Task.TimeoutAfter(TestConstants.DefaultTimeout);
                 }
             }
 
-            var transportLogs = TestSink.Writes.Where(w => w.LoggerName == "Microsoft.AspNetCore.Server.Kestrel.Transport.Libuv" ||
-                                                           w.LoggerName == "Microsoft.AspNetCore.Server.Kestrel.Transport.Sockets");
-
-            Assert.Empty(transportLogs.Where(w => w.LogLevel > LogLevel.Debug));
+            mockKestrelTrace.Verify(t => t.ConnectionStop(It.IsAny<string>()), Times.Once());
+            Assert.True(requestAborted);
         }
 
         [Theory]
@@ -2653,7 +2623,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
             var testContext= new TestServiceContext(LoggerFactory);
 
             var callOrder = new Stack<int>();
-            var onStartingTcs = new TaskCompletionSource<object>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var onStartingTcs = new TaskCompletionSource<object>();
 
             using (var server = new TestServer(async context =>
             {
@@ -2688,7 +2658,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
                         "hello, world");
 
                     // Wait for all callbacks to be called.
-                    await onStartingTcs.Task.DefaultTimeout();
+                    await onStartingTcs.Task.TimeoutAfter(TestConstants.DefaultTimeout);
                 }
             }
 
@@ -2705,7 +2675,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
             var testContext= new TestServiceContext(LoggerFactory);
 
             var callOrder = new Stack<int>();
-            var onCompletedTcs = new TaskCompletionSource<object>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var onCompletedTcs = new TaskCompletionSource<object>();
 
             using (var server = new TestServer(async context =>
             {
@@ -2740,7 +2710,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
                         "hello, world");
 
                     // Wait for all callbacks to be called.
-                    await onCompletedTcs.Task.DefaultTimeout();
+                    await onCompletedTcs.Task.TimeoutAfter(TestConstants.DefaultTimeout);
                 }
             }
 
@@ -2849,10 +2819,10 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
                 var responseSize = chunks * chunkSize;
                 var chunkData = new byte[chunkSize];
 
-                var responseRateTimeoutMessageLogged = new TaskCompletionSource<object>(TaskCreationOptions.RunContinuationsAsynchronously);
-                var connectionStopMessageLogged = new TaskCompletionSource<object>(TaskCreationOptions.RunContinuationsAsynchronously);
-                var requestAborted = new TaskCompletionSource<object>(TaskCreationOptions.RunContinuationsAsynchronously);
-                var appFuncCompleted = new TaskCompletionSource<object>(TaskCreationOptions.RunContinuationsAsynchronously);
+                var responseRateTimeoutMessageLogged = new TaskCompletionSource<object>();
+                var connectionStopMessageLogged = new TaskCompletionSource<object>();
+                var requestAborted = new TaskCompletionSource<object>();
+                var appFuncCompleted = new TaskCompletionSource<object>();
 
                 var mockKestrelTrace = new Mock<IKestrelTrace>();
                 mockKestrelTrace
@@ -2918,10 +2888,10 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
                         var sw = Stopwatch.StartNew();
                         logger.LogInformation("Waiting for connection to abort.");
 
-                        await requestAborted.Task.DefaultTimeout();
-                        await responseRateTimeoutMessageLogged.Task.DefaultTimeout();
-                        await connectionStopMessageLogged.Task.DefaultTimeout();
-                        await appFuncCompleted.Task.DefaultTimeout();
+                        await requestAborted.Task.TimeoutAfter(TimeSpan.FromSeconds(60));
+                        await responseRateTimeoutMessageLogged.Task.TimeoutAfter(TimeSpan.FromSeconds(10));
+                        await connectionStopMessageLogged.Task.TimeoutAfter(TimeSpan.FromSeconds(10));
+                        await appFuncCompleted.Task.TimeoutAfter(TimeSpan.FromSeconds(10));
                         await AssertStreamAborted(connection.Reader.BaseStream, chunkSize * chunks);
 
                         sw.Stop();
@@ -2940,10 +2910,10 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
 
             var certificate = new X509Certificate2(TestResources.TestCertificatePath, "testPassword");
 
-            var responseRateTimeoutMessageLogged = new TaskCompletionSource<object>(TaskCreationOptions.RunContinuationsAsynchronously);
-            var connectionStopMessageLogged = new TaskCompletionSource<object>(TaskCreationOptions.RunContinuationsAsynchronously);
-            var aborted = new TaskCompletionSource<object>(TaskCreationOptions.RunContinuationsAsynchronously);
-            var appFuncCompleted = new TaskCompletionSource<object>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var responseRateTimeoutMessageLogged = new TaskCompletionSource<object>();
+            var connectionStopMessageLogged = new TaskCompletionSource<object>();
+            var aborted = new TaskCompletionSource<object>();
+            var appFuncCompleted = new TaskCompletionSource<object>();
 
             var mockKestrelTrace = new Mock<IKestrelTrace>();
             mockKestrelTrace
@@ -3005,10 +2975,10 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
                         var request = Encoding.ASCII.GetBytes("GET / HTTP/1.1\r\nHost:\r\n\r\n");
                         await sslStream.WriteAsync(request, 0, request.Length);
 
-                        await aborted.Task.DefaultTimeout();
-                        await responseRateTimeoutMessageLogged.Task.DefaultTimeout();
-                        await connectionStopMessageLogged.Task.DefaultTimeout();
-                        await appFuncCompleted.Task.DefaultTimeout();
+                        await aborted.Task.TimeoutAfter(TimeSpan.FromSeconds(60));
+                        await responseRateTimeoutMessageLogged.Task.TimeoutAfter(TimeSpan.FromSeconds(10));
+                        await connectionStopMessageLogged.Task.TimeoutAfter(TimeSpan.FromSeconds(10));
+                        await appFuncCompleted.Task.TimeoutAfter(TimeSpan.FromSeconds(10));
 
                         // Temporary workaround for a deadlock when reading from an aborted client SslStream on Mac and Linux.
                         if (TestPlatformHelper.IsWindows)
@@ -3027,15 +2997,15 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
         [Fact]
         public async Task ConnectionClosedWhenBothRequestAndResponseExperienceBackPressure()
         {
-            const int bufferSize = 65536;
-            const int bufferCount = 100;
+            const int bufferSize = 1024;
+            const int bufferCount = 256 * 1024;
             var responseSize = bufferCount * bufferSize;
             var buffer = new byte[bufferSize];
 
-            var responseRateTimeoutMessageLogged = new TaskCompletionSource<object>(TaskCreationOptions.RunContinuationsAsynchronously);
-            var connectionStopMessageLogged = new TaskCompletionSource<object>(TaskCreationOptions.RunContinuationsAsynchronously);
-            var requestAborted = new TaskCompletionSource<object>(TaskCreationOptions.RunContinuationsAsynchronously);
-            var copyToAsyncCts = new TaskCompletionSource<object>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var responseRateTimeoutMessageLogged = new TaskCompletionSource<object>();
+            var connectionStopMessageLogged = new TaskCompletionSource<object>();
+            var requestAborted = new TaskCompletionSource<object>();
+            var appFuncCompleted = new TaskCompletionSource<object>();
 
             var mockKestrelTrace = new Mock<IKestrelTrace>();
             mockKestrelTrace
@@ -3073,13 +3043,13 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
                 {
                     await context.Request.Body.CopyToAsync(context.Response.Body);
                 }
-                catch (Exception ex)
+                catch
                 {
-                    copyToAsyncCts.SetException(ex);
+                    // This should always throw an OperationCanceledException. Unfortunately a ECONNRESET UvException sometimes gets thrown.
+                    // This will be fixed by https://github.com/aspnet/KestrelHttpServer/pull/2547
+                    appFuncCompleted.SetResult(null);
                     throw;
                 }
-
-                copyToAsyncCts.SetException(new Exception("This shouldn't be reached."));
             }
 
             using (var server = new TestServer(App, testContext, listenOptions))
@@ -3099,16 +3069,13 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
                         for (var i = 0; i < bufferCount; i++)
                         {
                             await connection.Stream.WriteAsync(buffer, 0, buffer.Length);
-                            await Task.Delay(10);
                         }
                     });
 
-                    await requestAborted.Task.DefaultTimeout();
-                    await responseRateTimeoutMessageLogged.Task.DefaultTimeout();
-                    await connectionStopMessageLogged.Task.DefaultTimeout();
-
-                    // Expect OperationCanceledException instead of IOException because the server initiated the abort due to a response rate timeout.
-                    await Assert.ThrowsAnyAsync<OperationCanceledException>(() => copyToAsyncCts.Task).DefaultTimeout();
+                    await requestAborted.Task.TimeoutAfter(TimeSpan.FromSeconds(60));
+                    await responseRateTimeoutMessageLogged.Task.TimeoutAfter(TimeSpan.FromSeconds(10));
+                    await connectionStopMessageLogged.Task.TimeoutAfter(TimeSpan.FromSeconds(10));
+                    await appFuncCompleted.Task.TimeoutAfter(TimeSpan.FromSeconds(10));
                     await AssertStreamAborted(connection.Stream, responseSize);
                 }
             }
@@ -3172,7 +3139,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
                     // Make sure consuming a single chunk exceeds the 2 second timeout.
                     var targetBytesPerSecond = chunkSize / 4;
                     await AssertStreamCompleted(connection.Reader.BaseStream, minTotalOutputSize, targetBytesPerSecond);
-                    await appFuncCompleted.Task.DefaultTimeout();
+                    await appFuncCompleted.Task.TimeoutAfter(TimeSpan.FromSeconds(10));
 
                     mockKestrelTrace.Verify(t => t.ResponseMininumDataRateNotSatisfied(It.IsAny<string>(), It.IsAny<string>()), Times.Never());
                     mockKestrelTrace.Verify(t => t.ConnectionStop(It.IsAny<string>()), Times.Once());
@@ -3294,7 +3261,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
             {
                 while (totalReceived < totalBytes)
                 {
-                    var bytes = await stream.ReadAsync(receiveBuffer, 0, receiveBuffer.Length).DefaultTimeout();
+                    var bytes = await stream.ReadAsync(receiveBuffer, 0, receiveBuffer.Length).TimeoutAfter(TimeSpan.FromSeconds(10));
 
                     if (bytes == 0)
                     {
