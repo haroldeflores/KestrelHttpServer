@@ -12,7 +12,6 @@ using Microsoft.AspNetCore.Server.Kestrel.Core.Internal;
 using Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Infrastructure;
 using Microsoft.AspNetCore.Server.Kestrel.Tests;
 using Microsoft.AspNetCore.Testing;
-using Microsoft.AspNetCore.Testing.xunit;
 using Microsoft.Extensions.Logging.Testing;
 using Xunit;
 
@@ -23,9 +22,9 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
         [Fact]
         public async Task ResetsCountWhenConnectionClosed()
         {
-            var requestTcs = new TaskCompletionSource<object>(TaskCreationOptions.RunContinuationsAsynchronously);
-            var releasedTcs = new TaskCompletionSource<object>(TaskCreationOptions.RunContinuationsAsynchronously);
-            var lockedTcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var requestTcs = new TaskCompletionSource<object>();
+            var releasedTcs = new TaskCompletionSource<object>();
+            var lockedTcs = new TaskCompletionSource<bool>();
             var counter = new EventRaisingResourceCounter(ResourceCounter.Quota(1));
             counter.OnLock += (s, e) => lockedTcs.TrySetResult(e);
             counter.OnRelease += (s, e) => releasedTcs.TrySetResult(null);
@@ -39,11 +38,11 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
             {
                 await connection.SendEmptyGetAsKeepAlive(); ;
                 await connection.Receive("HTTP/1.1 200 OK");
-                Assert.True(await lockedTcs.Task.DefaultTimeout());
+                Assert.True(await lockedTcs.Task.TimeoutAfter(TestConstants.DefaultTimeout));
                 requestTcs.TrySetResult(null);
             }
 
-            await releasedTcs.Task.DefaultTimeout();
+            await releasedTcs.Task.TimeoutAfter(TestConstants.DefaultTimeout);
         }
 
         [Fact]
@@ -87,7 +86,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
                     catch { }
 
                     // connection should close without sending any data
-                    await rejected.WaitForConnectionClose().DefaultTimeout();
+                    await rejected.WaitForConnectionClose().TimeoutAfter(TestConstants.DefaultTimeout);
                 }
             }
         }
@@ -96,7 +95,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
         public async Task RejectsConnectionsWhenLimitReached()
         {
             const int max = 10;
-            var requestTcs = new TaskCompletionSource<object>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var requestTcs = new TaskCompletionSource<object>();
 
             using (var server = CreateServerWithMaxConnections(async context =>
             {
@@ -127,7 +126,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
                         catch { }
 
                         // connection should close without sending any data
-                        await connection.WaitForConnectionClose().DefaultTimeout();
+                        await connection.WaitForConnectionClose().TimeoutAfter(TestConstants.DefaultTimeout);
                     }
                 }
 
@@ -135,15 +134,14 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
             }
         }
 
-        [Fact]
-        [OSSkipCondition(OperatingSystems.MacOSX, SkipReason = "https://github.com/aspnet/KestrelHttpServer/issues/2282")]
+        [Fact(Skip = "https://github.com/aspnet/KestrelHttpServer/issues/2282")]
         public async Task ConnectionCountingReturnsToZero()
         {
             const int count = 100;
             var opened = 0;
             var closed = 0;
-            var openedTcs = new TaskCompletionSource<object>(TaskCreationOptions.RunContinuationsAsynchronously);
-            var closedTcs = new TaskCompletionSource<object>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var openedTcs = new TaskCompletionSource<object>();
+            var closedTcs = new TaskCompletionSource<object>();
 
             var counter = new EventRaisingResourceCounter(ResourceCounter.Quota(uint.MaxValue));
 

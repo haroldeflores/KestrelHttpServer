@@ -7,7 +7,7 @@ using Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Infrastructure;
 
 namespace PlatformBenchmarks
 {
-    public readonly struct AsciiString : IEquatable<AsciiString>
+    public struct AsciiString : IEquatable<AsciiString>
     {
         private readonly byte[] _data;
 
