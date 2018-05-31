@@ -25,27 +25,17 @@ namespace CodeGenerator
                 Console.Error.WriteLine("Missing path to HttpUtilities.Generated.cs");
                 return 1;
             }
-            else if (args.Length < 4)
-            {
-                Console.Error.WriteLine("Missing path to TransportConnection.Generated.cs");
-                return 1;
-            }
 
-            Run(args[0], args[1], args[2], args[3]);
+            Run(args[0], args[1], args[2]);
 
             return 0;
         }
 
-        public static void Run(
-            string knownHeadersPath,
-            string httpProtocolFeatureCollectionPath,
-            string httpUtilitiesPath,
-            string transportConnectionFeatureCollectionPath)
+        public static void Run(string knownHeadersPath, string httpProtocolFeatureCollectionPath, string httpUtilitiesPath)
         {
             var knownHeadersContent = KnownHeaders.GeneratedFile();
-            var httpProtocolFeatureCollectionContent = HttpProtocolFeatureCollection.GenerateFile();
+            var httpProtocolFeatureCollectionContent = HttpProtocolFeatureCollection.GeneratedFile("HttpProtocol");
             var httpUtilitiesContent = HttpUtilities.HttpUtilities.GeneratedFile();
-            var transportConnectionFeatureCollectionContent = TransportConnectionFeatureCollection.GenerateFile();
 
             var existingKnownHeaders = File.Exists(knownHeadersPath) ? File.ReadAllText(knownHeadersPath) : "";
             if (!string.Equals(knownHeadersContent, existingKnownHeaders))
@@ -63,12 +53,6 @@ namespace CodeGenerator
             if (!string.Equals(httpUtilitiesContent, existingHttpUtilities))
             {
                 File.WriteAllText(httpUtilitiesPath, httpUtilitiesContent);
-            }
-
-            var existingTransportConnectionFeatureCollection = File.Exists(transportConnectionFeatureCollectionPath) ? File.ReadAllText(transportConnectionFeatureCollectionPath) : "";
-            if (!string.Equals(transportConnectionFeatureCollectionContent, existingTransportConnectionFeatureCollection))
-            {
-                File.WriteAllText(transportConnectionFeatureCollectionPath, transportConnectionFeatureCollectionContent);
             }
         }
     }

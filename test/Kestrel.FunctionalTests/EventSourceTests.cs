@@ -15,7 +15,7 @@ using Xunit;
 
 namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
 {
-    public class EventSourceTests : LoggedTest
+    public class EventSourceTests : LoggedTest, IDisposable
     {
         private readonly TestEventListener _listener = new TestEventListener();
 
@@ -44,7 +44,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
                         "Host:",
                         "",
                         "")
-                        .DefaultTimeout();
+                        .TimeoutAfter(TestConstants.DefaultTimeout);
                     await connection.Receive("HTTP/1.1 200");
                 }
             }
@@ -104,10 +104,9 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
             }
         }
 
-        public override void Dispose()
+        public void Dispose()
         {
             _listener.Dispose();
-            base.Dispose();
         }
     }
 }

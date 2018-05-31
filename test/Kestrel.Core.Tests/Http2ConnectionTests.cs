@@ -213,7 +213,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
                     sem.Release();
                 });
 
-                await sem.WaitAsync().DefaultTimeout();
+                await sem.WaitAsync().TimeoutAfter(TestConstants.DefaultTimeout);
             };
 
             _largeHeadersApplication = context =>
@@ -241,7 +241,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
                     sem.Release();
                 });
 
-                await sem.WaitAsync().DefaultTimeout();
+                await sem.WaitAsync().TimeoutAfter(TestConstants.DefaultTimeout);
 
                 _runningStreams[streamIdFeature.StreamId].TrySetResult(null);
             };
@@ -261,7 +261,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
                     sem.Release();
                 });
 
-                await sem.WaitAsync().DefaultTimeout();
+                await sem.WaitAsync().TimeoutAfter(TestConstants.DefaultTimeout);
 
                 await context.Response.Body.FlushAsync();
 
@@ -287,10 +287,6 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
 
         public void Dispose()
         {
-            _pair.Application.Input.Complete();
-            _pair.Application.Output.Complete();
-            _pair.Transport.Input.Complete();
-            _pair.Transport.Output.Complete();
             _memoryPool.Dispose();
         }
 
@@ -1217,7 +1213,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
                 withLength: 0,
                 withFlags: (byte)Http2DataFrameFlags.END_STREAM,
                 withStreamId: 1);
-
+            
             await StopConnectionAsync(expectedLastStreamId: 1, ignoreNonGoAwayFrames: false);
 
             _hpackDecoder.Decode(headersFrame.HeadersPayload, endHeaders: false, handler: this);
@@ -2463,7 +2459,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
 
         private Task WaitForAllStreamsAsync()
         {
-            return Task.WhenAll(_runningStreams.Values.Select(tcs => tcs.Task)).DefaultTimeout();
+            return Task.WhenAll(_runningStreams.Values.Select(tcs => tcs.Task)).TimeoutAfter(TestConstants.DefaultTimeout);
         }
 
         private Task SendAsync(ReadOnlySpan<byte> span)

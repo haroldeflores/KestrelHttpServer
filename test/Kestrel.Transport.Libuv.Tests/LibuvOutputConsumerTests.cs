@@ -84,7 +84,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Transport.Libuv.Tests
                 var writeTask = outputProducer.WriteDataAsync(buffer);
 
                 // Assert
-                await writeTask.DefaultTimeout();
+                await writeTask.TimeoutAfter(TestConstants.DefaultTimeout);
             }
         }
 
@@ -122,7 +122,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Transport.Libuv.Tests
                 var writeTask = outputProducer.WriteDataAsync(buffer);
 
                 // Assert
-                await writeTask.DefaultTimeout();
+                await writeTask.TimeoutAfter(TestConstants.DefaultTimeout);
 
                 // Cleanup
                 outputProducer.Dispose();
@@ -181,7 +181,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Transport.Libuv.Tests
                 await _libuvThread.PostAsync(cb => cb(0), triggerNextCompleted);
 
                 // Assert
-                await writeTask.DefaultTimeout();
+                await writeTask.TimeoutAfter(TestConstants.DefaultTimeout);
 
                 // Cleanup
                 outputProducer.Dispose();
@@ -245,7 +245,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Transport.Libuv.Tests
                 await _libuvThread.PostAsync(cb => cb(0), triggerNextCompleted);
 
                 // Finishing the first write should allow the second write to pre-complete.
-                await writeTask2.DefaultTimeout();
+                await writeTask2.TimeoutAfter(TestConstants.DefaultTimeout);
 
                 // Cleanup
                 outputProducer.Dispose();
