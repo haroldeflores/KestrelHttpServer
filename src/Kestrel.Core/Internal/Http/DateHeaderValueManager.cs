@@ -22,14 +22,14 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http
         /// Initializes a new instance of the <see cref="DateHeaderValueManager"/> class.
         /// </summary>
         public DateHeaderValueManager()
-            : this(DateTimeOffset.UtcNow)
+            : this(systemClock: new SystemClock())
         {
         }
 
         // Internal for testing
-        internal DateHeaderValueManager(DateTimeOffset initialUtcNow)
+        internal DateHeaderValueManager(ISystemClock systemClock)
         {
-            SetDateValues(initialUtcNow);
+            SetDateValues(systemClock.UtcNow);
         }
 
         /// <summary>

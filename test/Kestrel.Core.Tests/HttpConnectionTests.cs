@@ -43,6 +43,8 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
                 ConnectionAdapters = new List<IConnectionAdapter>(),
                 ConnectionFeatures = connectionFeatures,
                 MemoryPool = _memoryPool,
+                HttpConnectionId = long.MinValue,
+                Application = pair.Application,
                 Transport = pair.Transport,
                 ServiceContext = new TestServiceContext
                 {
@@ -64,7 +66,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
             var mockDebugger = new Mock<IDebugger>();
             mockDebugger.SetupGet(g => g.IsAttached).Returns(true);
             _httpConnection.Debugger = mockDebugger.Object;
-            _httpConnection.Initialize(_httpConnectionContext.Transport);
+            _httpConnection.Initialize(_httpConnectionContext.Transport, _httpConnectionContext.Application);
 
             var now = DateTimeOffset.Now;
             _httpConnection.Tick(now);
@@ -111,7 +113,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
 
             _httpConnectionContext.ServiceContext.Log = logger;
 
-            _httpConnection.Initialize(_httpConnectionContext.Transport);
+            _httpConnection.Initialize(_httpConnectionContext.Transport, _httpConnectionContext.Application);
             _httpConnection.Http1Connection.Reset();
 
             // Initialize timestamp
@@ -138,7 +140,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
             var mockLogger = new Mock<IKestrelTrace>();
             _httpConnectionContext.ServiceContext.Log = mockLogger.Object;
 
-            _httpConnection.Initialize(_httpConnectionContext.Transport);
+            _httpConnection.Initialize(_httpConnectionContext.Transport, _httpConnectionContext.Application);
             _httpConnection.Http1Connection.Reset();
 
             // Initialize timestamp
@@ -180,7 +182,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
             var mockLogger = new Mock<IKestrelTrace>();
             _httpConnectionContext.ServiceContext.Log = mockLogger.Object;
 
-            _httpConnection.Initialize(_httpConnectionContext.Transport);
+            _httpConnection.Initialize(_httpConnectionContext.Transport, _httpConnectionContext.Application);
             _httpConnection.Http1Connection.Reset();
 
             // Initialize timestamp
@@ -257,7 +259,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
             var mockLogger = new Mock<IKestrelTrace>();
             _httpConnectionContext.ServiceContext.Log = mockLogger.Object;
 
-            _httpConnection.Initialize(_httpConnectionContext.Transport);
+            _httpConnection.Initialize(_httpConnectionContext.Transport, _httpConnectionContext.Application);
             _httpConnection.Http1Connection.Reset();
 
             // Initialize timestamp
@@ -325,7 +327,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
             var mockLogger = new Mock<IKestrelTrace>();
             _httpConnectionContext.ServiceContext.Log = mockLogger.Object;
 
-            _httpConnection.Initialize(_httpConnectionContext.Transport);
+            _httpConnection.Initialize(_httpConnectionContext.Transport, _httpConnectionContext.Application);
             _httpConnection.Http1Connection.Reset();
 
             // Initialize timestamp
@@ -387,7 +389,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
             var mockLogger = new Mock<IKestrelTrace>();
             _httpConnectionContext.ServiceContext.Log = mockLogger.Object;
 
-            _httpConnection.Initialize(_httpConnectionContext.Transport);
+            _httpConnection.Initialize(_httpConnectionContext.Transport, _httpConnectionContext.Application);
             _httpConnection.Http1Connection.Reset();
 
             var startTime = systemClock.UtcNow;
@@ -428,7 +430,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
             var mockLogger = new Mock<IKestrelTrace>();
             _httpConnectionContext.ServiceContext.Log = mockLogger.Object;
 
-            _httpConnection.Initialize(_httpConnectionContext.Transport);
+            _httpConnection.Initialize(_httpConnectionContext.Transport, _httpConnectionContext.Application);
             _httpConnection.Http1Connection.Reset();
             _httpConnection.Http1Connection.RequestAborted.Register(() =>
             {
@@ -462,7 +464,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
             var mockLogger = new Mock<IKestrelTrace>();
             _httpConnectionContext.ServiceContext.Log = mockLogger.Object;
 
-            _httpConnection.Initialize(_httpConnectionContext.Transport);
+            _httpConnection.Initialize(_httpConnectionContext.Transport, _httpConnectionContext.Application);
             _httpConnection.Http1Connection.Reset();
             _httpConnection.Http1Connection.RequestAborted.Register(() =>
             {
@@ -504,7 +506,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
             var mockLogger = new Mock<IKestrelTrace>();
             _httpConnectionContext.ServiceContext.Log = mockLogger.Object;
 
-            _httpConnection.Initialize(_httpConnectionContext.Transport);
+            _httpConnection.Initialize(_httpConnectionContext.Transport, _httpConnectionContext.Application);
             _httpConnection.Http1Connection.Reset();
             _httpConnection.Http1Connection.RequestAborted.Register(() =>
             {
@@ -553,7 +555,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
             var mockLogger = new Mock<IKestrelTrace>();
             _httpConnectionContext.ServiceContext.Log = mockLogger.Object;
 
-            _httpConnection.Initialize(_httpConnectionContext.Transport);
+            _httpConnection.Initialize(_httpConnectionContext.Transport, _httpConnectionContext.Application);
             _httpConnection.Http1Connection.Reset();
             _httpConnection.Http1Connection.RequestAborted.Register(() =>
             {

@@ -5,19 +5,10 @@ using System;
 
 namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http2
 {
-    /* https://tools.ietf.org/html/rfc7540#section-4.1
-        +-----------------------------------------------+
-        |                 Length (24)                   |
-        +---------------+---------------+---------------+
-        |   Type (8)    |   Flags (8)   |
-        +-+-------------+---------------+-------------------------------+
-        |R|                 Stream Identifier (31)                      |
-        +=+=============================================================+
-        |                   Frame Payload (0...)                      ...
-        +---------------------------------------------------------------+
-    */
     public partial class Http2Frame
     {
+        public  const int MinAllowedMaxFrameSize = 16 * 1024;
+        public const int MaxAllowedMaxFrameSize = 16 * 1024 * 1024 - 1;
         public const int HeaderLength = 9;
 
         private const int LengthOffset = 0;
@@ -26,70 +17,54 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http2
         private const int StreamIdOffset = 5;
         private const int PayloadOffset = 9;
 
-        private uint _maxFrameSize;
+        private readonly byte[] _data = new byte[HeaderLength + MinAllowedMaxFrameSize];
 
-        private readonly byte[] _data;
+        public Span<byte> Raw => new Span<byte>(_data, 0, HeaderLength + Length);
 
-        public Http2Frame(uint maxFrameSize)
+        public int Length
         {
-            _maxFrameSize = maxFrameSize;
-            _data = new byte[HeaderLength + _maxFrameSize];
-        }
-
-        public Span<byte> Raw => new Span<byte>(_data, 0, HeaderLength + PayloadLength);
-
-        public int PayloadLength
-        {
-            get => (int)Bitshifter.ReadUInt24BigEndian(_data.AsSpan(LengthOffset));
-            set => Bitshifter.WriteUInt24BigEndian(_data.AsSpan(LengthOffset), (uint)value);
+            get => (_data[LengthOffset] << 16) | (_data[LengthOffset + 1] << 8) | _data[LengthOffset + 2];
+            set
+            {
+                _data[LengthOffset] = (byte)((value & 0x00ff0000) >> 16);
+                _data[LengthOffset + 1] = (byte)((value & 0x0000ff00) >> 8);
+                _data[LengthOffset + 2] = (byte)(value & 0x000000ff);
+            }
         }
 
         public Http2FrameType Type
         {
             get => (Http2FrameType)_data[TypeOffset];
-            set => _data[TypeOffset] = (byte)value;
+            set
+            {
+                _data[TypeOffset] = (byte)value;
+            }
         }
 
         public byte Flags
         {
             get => _data[FlagsOffset];
-            set => _data[FlagsOffset] = value;
+            set
+            {
+                _data[FlagsOffset] = (byte)value;
+            }
         }
 
         public int StreamId
         {
-            get => (int)Bitshifter.ReadUInt31BigEndian(_data.AsSpan(StreamIdOffset));
-            set => Bitshifter.WriteUInt31BigEndian(_data.AsSpan(StreamIdOffset), (uint)value);
-        }
-
-        public Span<byte> Payload => new Span<byte>(_data, PayloadOffset, PayloadLength);
-
-        internal object ShowFlags()
-        {
-            switch (Type)
+            get => (int)((uint)((_data[StreamIdOffset] << 24)
+                | (_data[StreamIdOffset + 1] << 16)
+                | (_data[StreamIdOffset + 2] << 8)
+                | _data[StreamIdOffset + 3]) & 0x7fffffff);
+            set
             {
-                case Http2FrameType.CONTINUATION:
-                    return ContinuationFlags;
-                case Http2FrameType.DATA:
-                    return DataFlags;
-                case Http2FrameType.HEADERS:
-                    return HeadersFlags;
-                case Http2FrameType.SETTINGS:
-                    return SettingsFlags;
-                case Http2FrameType.PING:
-                    return PingFlags;
-
-                // Not Implemented
-                case Http2FrameType.PUSH_PROMISE:
-
-                // No flags defined
-                case Http2FrameType.PRIORITY:
-                case Http2FrameType.RST_STREAM:
-                case Http2FrameType.GOAWAY:
-                case Http2FrameType.WINDOW_UPDATE:
-                default:
-                    return $"0x{Flags:x}";
+                _data[StreamIdOffset] = (byte)((value & 0xff000000) >> 24);
+                _data[StreamIdOffset + 1] = (byte)((value & 0x00ff0000) >> 16);
+                _data[StreamIdOffset + 2] = (byte)((value & 0x0000ff00) >> 8);
+                _data[StreamIdOffset + 3] = (byte)(value & 0x000000ff);
             }
         }
+
+        public Span<byte> Payload => new Span<byte>(_data, PayloadOffset, Length);
     }
 }

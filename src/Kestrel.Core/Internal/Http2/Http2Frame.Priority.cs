@@ -3,49 +3,50 @@
 
 namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http2
 {
-    /* https://tools.ietf.org/html/rfc7540#section-6.3
-        +-+-------------------------------------------------------------+
-        |E|                  Stream Dependency (31)                     |
-        +-+-------------+-----------------------------------------------+
-        |   Weight (8)  |
-        +-+-------------+
-    */
     public partial class Http2Frame
     {
-        private const int PriorityWeightOffset = 4;
-
         public int PriorityStreamDependency
         {
-            get => (int)Bitshifter.ReadUInt31BigEndian(Payload);
-            set => Bitshifter.WriteUInt31BigEndian(Payload, (uint)value);
+            get => ((_data[PayloadOffset] << 24)
+                | (_data[PayloadOffset + 1] << 16)
+                | (_data[PayloadOffset + 2] << 8)
+                | _data[PayloadOffset + 3]) & 0x7fffffff;
+            set
+            {
+                _data[PayloadOffset] = (byte)((value & 0x7f000000) >> 24);
+                _data[PayloadOffset + 1] = (byte)((value & 0x00ff0000) >> 16);
+                _data[PayloadOffset + 2] = (byte)((value & 0x0000ff00) >> 8);
+                _data[PayloadOffset + 3] = (byte)(value & 0x000000ff);
+            }
         }
+
 
         public bool PriorityIsExclusive
         {
-            get => (Payload[0] & 0x80) != 0;
+            get => (_data[PayloadOffset] & 0x80000000) != 0;
             set
             {
                 if (value)
                 {
-                    Payload[0] |= 0x80;
+                    _data[PayloadOffset] |= 0x80;
                 }
                 else
                 {
-                    Payload[0] &= 0x7f;
+                    _data[PayloadOffset] &= 0x7f;
                 }
             }
         }
 
         public byte PriorityWeight
         {
-            get => Payload[PriorityWeightOffset];
-            set => Payload[PriorityWeightOffset] = value;
+            get => _data[PayloadOffset + 4];
+            set => _data[PayloadOffset] = value;
         }
 
 
         public void PreparePriority(int streamId, int streamDependency, bool exclusive, byte weight)
         {
-            PayloadLength = 5;
+            Length = 5;
             Type = Http2FrameType.PRIORITY;
             StreamId = streamId;
             PriorityStreamDependency = streamDependency;

@@ -3,23 +3,18 @@
 
 using System;
 using System.Buffers;
+using System.Collections;
 using System.Collections.Concurrent;
-using System.IO;
 using System.IO.Pipelines;
-using System.Security.Authentication;
 using System.Text;
-using System.Threading;
 using System.Threading.Tasks;
-using Microsoft.AspNetCore.Connections;
-using Microsoft.AspNetCore.Connections.Features;
 using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Http.Features;
+using Microsoft.AspNetCore.Connections;
 using Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http;
-using Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http2.FlowControl;
 using Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http2.HPack;
 using Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Infrastructure;
 using Microsoft.Extensions.Logging;
-using Microsoft.Net.Http.Headers;
 
 namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http2
 {
@@ -50,11 +45,11 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http2
         private static readonly PseudoHeaderFields _mandatoryRequestPseudoHeaderFields =
             PseudoHeaderFields.Method | PseudoHeaderFields.Path | PseudoHeaderFields.Scheme;
 
-        private static readonly byte[] _authorityBytes = Encoding.ASCII.GetBytes(HeaderNames.Authority);
-        private static readonly byte[] _methodBytes = Encoding.ASCII.GetBytes(HeaderNames.Method);
-        private static readonly byte[] _pathBytes = Encoding.ASCII.GetBytes(HeaderNames.Path);
-        private static readonly byte[] _schemeBytes = Encoding.ASCII.GetBytes(HeaderNames.Scheme);
-        private static readonly byte[] _statusBytes = Encoding.ASCII.GetBytes(HeaderNames.Status);
+        private static readonly byte[] _authorityBytes = Encoding.ASCII.GetBytes("authority");
+        private static readonly byte[] _methodBytes = Encoding.ASCII.GetBytes("method");
+        private static readonly byte[] _pathBytes = Encoding.ASCII.GetBytes("path");
+        private static readonly byte[] _schemeBytes = Encoding.ASCII.GetBytes("scheme");
+        private static readonly byte[] _statusBytes = Encoding.ASCII.GetBytes("status");
         private static readonly byte[] _connectionBytes = Encoding.ASCII.GetBytes("connection");
         private static readonly byte[] _teBytes = Encoding.ASCII.GetBytes("te");
         private static readonly byte[] _trailersBytes = Encoding.ASCII.GetBytes("trailers");
@@ -63,35 +58,27 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http2
         private readonly Http2ConnectionContext _context;
         private readonly Http2FrameWriter _frameWriter;
         private readonly HPackDecoder _hpackDecoder;
-        private readonly InputFlowControl _inputFlowControl = new InputFlowControl(Http2PeerSettings.DefaultInitialWindowSize, Http2PeerSettings.DefaultInitialWindowSize / 2);
-        private readonly OutputFlowControl _outputFlowControl = new OutputFlowControl(Http2PeerSettings.DefaultInitialWindowSize);
 
         private readonly Http2PeerSettings _serverSettings = new Http2PeerSettings();
         private readonly Http2PeerSettings _clientSettings = new Http2PeerSettings();
 
-        private readonly Http2Frame _incomingFrame;
+        private readonly Http2Frame _incomingFrame = new Http2Frame();
 
         private Http2Stream _currentHeadersStream;
         private RequestHeaderParsingState _requestHeaderParsingState;
         private PseudoHeaderFields _parsedPseudoHeaderFields;
-        private Http2HeadersFrameFlags _headerFlags;
         private bool _isMethodConnect;
-        private readonly object _stateLock = new object();
         private int _highestOpenedStreamId;
-        private Http2ConnectionState _state = Http2ConnectionState.Open;
-        private readonly TaskCompletionSource<object> _streamsCompleted = new TaskCompletionSource<object>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        private bool _stopping;
 
         private readonly ConcurrentDictionary<int, Http2Stream> _streams = new ConcurrentDictionary<int, Http2Stream>();
 
         public Http2Connection(Http2ConnectionContext context)
         {
             _context = context;
-            _frameWriter = new Http2FrameWriter(context.Transport.Output, context.ConnectionContext, _outputFlowControl, this, context.ConnectionId, context.ServiceContext.Log);
-            _serverSettings.MaxConcurrentStreams = (uint)context.ServiceContext.ServerOptions.Limits.Http2.MaxStreamsPerConnection;
-            _serverSettings.MaxFrameSize = (uint)context.ServiceContext.ServerOptions.Limits.Http2.MaxFrameSize;
-            _serverSettings.HeaderTableSize = (uint)context.ServiceContext.ServerOptions.Limits.Http2.HeaderTableSize;
+            _frameWriter = new Http2FrameWriter(context.Transport.Output, context.Application.Input);
             _hpackDecoder = new HPackDecoder((int)_serverSettings.HeaderTableSize);
-            _incomingFrame = new Http2Frame(_serverSettings.MaxFrameSize);
         }
 
         public string ConnectionId => _context.ConnectionId;
@@ -102,64 +89,22 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http2
 
         public IFeatureCollection ConnectionFeatures => _context.ConnectionFeatures;
 
-        internal Http2PeerSettings ServerSettings => _serverSettings;
-
         public void OnInputOrOutputCompleted()
         {
-            lock (_stateLock)
-            {
-                if (_state != Http2ConnectionState.Closed)
-                {
-                    _frameWriter.WriteGoAwayAsync(_highestOpenedStreamId, Http2ErrorCode.NO_ERROR);
-                    UpdateState(Http2ConnectionState.Closed);
-                }
-            }
-
-            _frameWriter.Complete();
+            _stopping = true;
+            _frameWriter.Abort(ex: null);
         }
 
         public void Abort(ConnectionAbortedException ex)
         {
-            lock (_stateLock)
-            {
-                if (_state != Http2ConnectionState.Closed)
-                {
-                    _frameWriter.WriteGoAwayAsync(_highestOpenedStreamId, Http2ErrorCode.INTERNAL_ERROR);
-                    UpdateState(Http2ConnectionState.Closed);
-                }
-            }
-
+            _stopping = true;
             _frameWriter.Abort(ex);
         }
 
         public void StopProcessingNextRequest()
-            => StopProcessingNextRequest(true);
-
-        public void StopProcessingNextRequest(bool sendGracefulGoAway = false)
         {
-            lock (_stateLock)
-            {
-                if (_state == Http2ConnectionState.Open)
-                {
-                    if (_streams.IsEmpty)
-                    {
-                        _frameWriter.WriteGoAwayAsync(_highestOpenedStreamId, Http2ErrorCode.NO_ERROR);
-                        UpdateState(Http2ConnectionState.Closed);
-
-                        // Wake up request processing loop so the connection can complete if there are no pending requests
-                        Input.CancelPendingRead();
-                    }
-                    else
-                    {
-                        if (sendGracefulGoAway)
-                        {
-                            _frameWriter.WriteGoAwayAsync(Int32.MaxValue, Http2ErrorCode.NO_ERROR);
-                        }
-
-                        UpdateState(Http2ConnectionState.Closing);
-                    }
-                }
-            }
+            _stopping = true;
+            Input.CancelPendingRead();
         }
 
         public async Task ProcessRequestsAsync<TContext>(IHttpApplication<TContext> application)
@@ -169,19 +114,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http2
 
             try
             {
-                ValidateTlsRequirements();
-
-                if (!await TryReadPrefaceAsync())
-                {
-                    return;
-                }
-
-                if (_state != Http2ConnectionState.Closed)
-                {
-                    await _frameWriter.WriteSettingsAsync(_serverSettings.GetNonProtocolDefaults());
-                }
-
-                while (_state != Http2ConnectionState.Closed)
+                while (!_stopping)
                 {
                     var result = await Input.ReadAsync();
                     var readableBuffer = result.Buffer;
@@ -190,13 +123,9 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http2
 
                     try
                     {
-                        if (!readableBuffer.IsEmpty)
+                        if (!readableBuffer.IsEmpty && ParsePreface(readableBuffer, out consumed, out examined))
                         {
-                            if (Http2FrameReader.ReadFrame(readableBuffer, _incomingFrame, _serverSettings.MaxFrameSize, out consumed, out examined))
-                            {
-                                Log.Http2FrameReceived(ConnectionId, _incomingFrame);
-                                await ProcessFrameAsync(application);
-                            }
+                            break;
                         }
 
                         if (result.IsCompleted)
@@ -204,11 +133,35 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http2
                             return;
                         }
                     }
-                    catch (Http2StreamErrorException ex)
+                    finally
                     {
-                        Log.Http2StreamError(ConnectionId, ex);
-                        AbortStream(_incomingFrame.StreamId, new IOException(ex.Message, ex));
-                        await _frameWriter.WriteRstStreamAsync(ex.StreamId, ex.ErrorCode);
+                        Input.AdvanceTo(consumed, examined);
+                    }
+                }
+
+                if (!_stopping)
+                {
+                    await _frameWriter.WriteSettingsAsync(_serverSettings);
+                }
+
+                while (!_stopping)
+                {
+                    var result = await Input.ReadAsync();
+                    var readableBuffer = result.Buffer;
+                    var consumed = readableBuffer.Start;
+                    var examined = readableBuffer.End;
+
+                    try
+                    {
+                        if (!readableBuffer.IsEmpty && Http2FrameReader.ReadFrame(readableBuffer, _incomingFrame, out consumed, out examined))
+                        {
+                            Log.LogTrace($"Connection id {ConnectionId} received {_incomingFrame.Type} frame with flags 0x{_incomingFrame.Flags:x} and length {_incomingFrame.Length} for stream ID {_incomingFrame.StreamId}");
+                            await ProcessFrameAsync<TContext>(application);
+                        }
+                        else if (result.IsCompleted)
+                        {
+                            return;
+                        }
                     }
                     finally
                     {
@@ -226,11 +179,6 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http2
 
                 error = ex;
             }
-            catch (IOException ex)
-            {
-                Log.RequestProcessingError(ConnectionId, ex);
-                error = ex;
-            }
             catch (Http2ConnectionErrorException ex)
             {
                 Log.Http2ConnectionError(ConnectionId, ex);
@@ -245,103 +193,27 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http2
             }
             catch (Exception ex)
             {
-                Log.LogWarning(0, ex, CoreStrings.RequestProcessingEndError);
                 error = ex;
                 errorCode = Http2ErrorCode.INTERNAL_ERROR;
+                throw;
             }
             finally
             {
-                var connectionError = error as ConnectionAbortedException
-                    ?? new ConnectionAbortedException(CoreStrings.Http2ConnectionFaulted, error);
-
                 try
                 {
-                    lock (_stateLock)
-                    {
-                        if (_state != Http2ConnectionState.Closed)
-                        {
-                            _frameWriter.WriteGoAwayAsync(_highestOpenedStreamId, errorCode);
-                            UpdateState(Http2ConnectionState.Closed);
-                        }
-
-                        if (_streams.IsEmpty)
-                        {
-                            _streamsCompleted.TrySetResult(null);
-                        }
-                    }
-
-                    // Ensure aborting each stream doesn't result in unnecessary WINDOW_UPDATE frames being sent.
-                    _inputFlowControl.StopWindowUpdates();
-
                     foreach (var stream in _streams.Values)
                     {
-                        stream.Abort(new IOException(CoreStrings.Http2StreamAborted, connectionError));
+                        stream.Http2Abort(error);
                     }
 
-                    await _streamsCompleted.Task;
-
-                    _frameWriter.Complete();
-                }
-                catch
-                {
-                    _frameWriter.Abort(connectionError);
-                    throw;
+                    await _frameWriter.WriteGoAwayAsync(_highestOpenedStreamId, errorCode);
                 }
                 finally
                 {
                     Input.Complete();
+                    _frameWriter.Abort(ex: null);
                 }
             }
-        }
-
-        // https://tools.ietf.org/html/rfc7540#section-9.2
-        // Some of these could not be checked in advance. Fail before using the connection.
-        private void ValidateTlsRequirements()
-        {
-            var tlsFeature = ConnectionFeatures.Get<ITlsHandshakeFeature>();
-            if (tlsFeature == null)
-            {
-                // Not using TLS at all.
-                return;
-            }
-
-            if (tlsFeature.Protocol < SslProtocols.Tls12)
-            {
-                throw new Http2ConnectionErrorException(CoreStrings.FormatHttp2ErrorMinTlsVersion(tlsFeature.Protocol), Http2ErrorCode.INADEQUATE_SECURITY);
-            }
-        }
-
-        private async Task<bool> TryReadPrefaceAsync()
-        {
-            while (_state != Http2ConnectionState.Closed)
-            {
-                var result = await Input.ReadAsync();
-                var readableBuffer = result.Buffer;
-                var consumed = readableBuffer.Start;
-                var examined = readableBuffer.End;
-
-                try
-                {
-                    if (!readableBuffer.IsEmpty)
-                    {
-                        if (ParsePreface(readableBuffer, out consumed, out examined))
-                        {
-                            return true;
-                        }
-                    }
-
-                    if (result.IsCompleted)
-                    {
-                        return false;
-                    }
-                }
-                finally
-                {
-                    Input.AdvanceTo(consumed, examined);
-                }
-            }
-
-            return false;
         }
 
         private bool ParsePreface(ReadOnlySequence<byte> readableBuffer, out SequencePosition consumed, out SequencePosition examined)
@@ -362,7 +234,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http2
             {
                 if (ClientPreface[i] != span[i])
                 {
-                    throw new Http2ConnectionErrorException(CoreStrings.Http2ErrorInvalidPreface, Http2ErrorCode.PROTOCOL_ERROR);
+                    throw new Exception("Invalid HTTP/2 connection preface.");
                 }
             }
 
@@ -386,7 +258,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http2
                 case Http2FrameType.DATA:
                     return ProcessDataFrameAsync();
                 case Http2FrameType.HEADERS:
-                    return ProcessHeadersFrameAsync(application);
+                    return ProcessHeadersFrameAsync<TContext>(application);
                 case Http2FrameType.PRIORITY:
                     return ProcessPriorityFrameAsync();
                 case Http2FrameType.RST_STREAM:
@@ -402,7 +274,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http2
                 case Http2FrameType.WINDOW_UPDATE:
                     return ProcessWindowUpdateFrameAsync();
                 case Http2FrameType.CONTINUATION:
-                    return ProcessContinuationFrameAsync(application);
+                    return ProcessContinuationFrameAsync<TContext>(application);
                 default:
                     return ProcessUnknownFrameAsync();
             }
@@ -420,13 +292,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http2
                 throw new Http2ConnectionErrorException(CoreStrings.FormatHttp2ErrorStreamIdZero(_incomingFrame.Type), Http2ErrorCode.PROTOCOL_ERROR);
             }
 
-            // The Padding field is missing
-            if (_incomingFrame.DataPayloadOffset > _incomingFrame.PayloadLength)
-            {
-                throw new Http2ConnectionErrorException(CoreStrings.Http2FrameMissingFields, Http2ErrorCode.PROTOCOL_ERROR);
-            }
-
-            if (_incomingFrame.DataHasPadding && _incomingFrame.DataPadLength >= _incomingFrame.PayloadLength)
+            if (_incomingFrame.DataHasPadding && _incomingFrame.DataPadLength >= _incomingFrame.Length)
             {
                 throw new Http2ConnectionErrorException(CoreStrings.FormatHttp2ErrorPaddingTooLong(_incomingFrame.Type), Http2ErrorCode.PROTOCOL_ERROR);
             }
@@ -447,7 +313,8 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http2
                     throw new Http2ConnectionErrorException(CoreStrings.FormatHttp2ErrorStreamHalfClosedRemote(_incomingFrame.Type, stream.StreamId), Http2ErrorCode.STREAM_CLOSED);
                 }
 
-                return stream.OnDataAsync(_incomingFrame);
+                return stream.OnDataAsync(_incomingFrame.DataPayload,
+                    endStream: (_incomingFrame.DataFlags & Http2DataFrameFlags.END_STREAM) == Http2DataFrameFlags.END_STREAM);
             }
 
             // If we couldn't find the stream, it was either alive previously but closed with
@@ -476,13 +343,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http2
                 throw new Http2ConnectionErrorException(CoreStrings.FormatHttp2ErrorStreamIdZero(_incomingFrame.Type), Http2ErrorCode.PROTOCOL_ERROR);
             }
 
-            // Padding or priority fields are missing
-            if (_incomingFrame.HeadersPayloadOffset > _incomingFrame.PayloadLength)
-            {
-                throw new Http2ConnectionErrorException(CoreStrings.Http2FrameMissingFields, Http2ErrorCode.PROTOCOL_ERROR);
-            }
-
-            if (_incomingFrame.HeadersHasPadding && _incomingFrame.HeadersPadLength >= _incomingFrame.PayloadLength - 1)
+            if (_incomingFrame.HeadersHasPadding && _incomingFrame.HeadersPadLength >= _incomingFrame.Length)
             {
                 throw new Http2ConnectionErrorException(CoreStrings.FormatHttp2ErrorPaddingTooLong(_incomingFrame.Type), Http2ErrorCode.PROTOCOL_ERROR);
             }
@@ -507,7 +368,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http2
                 }
 
                 // This is the last chance for the client to send END_STREAM
-                if (!_incomingFrame.HeadersEndStream)
+                if ((_incomingFrame.HeadersFlags & Http2HeadersFrameFlags.END_STREAM) == 0)
                 {
                     throw new Http2ConnectionErrorException(CoreStrings.Http2ErrorHeadersWithTrailersNoEndStream, Http2ErrorCode.PROTOCOL_ERROR);
                 }
@@ -516,7 +377,8 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http2
                 _currentHeadersStream = stream;
                 _requestHeaderParsingState = RequestHeaderParsingState.Trailers;
 
-                await DecodeTrailersAsync(_incomingFrame.HeadersEndHeaders, _incomingFrame.HeadersPayload);
+                var endHeaders = (_incomingFrame.HeadersFlags & Http2HeadersFrameFlags.END_HEADERS) == Http2HeadersFrameFlags.END_HEADERS;
+                await DecodeTrailersAsync(endHeaders, _incomingFrame.HeadersPayload);
             }
             else if (_incomingFrame.StreamId <= _highestOpenedStreamId)
             {
@@ -542,17 +404,18 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http2
                     LocalEndPoint = _context.LocalEndPoint,
                     RemoteEndPoint = _context.RemoteEndPoint,
                     StreamLifetimeHandler = this,
-                    ClientPeerSettings = _clientSettings,
-                    FrameWriter = _frameWriter,
-                    ConnectionInputFlowControl = _inputFlowControl,
-                    ConnectionOutputFlowControl = _outputFlowControl,
-                    TimeoutControl = this,
+                    FrameWriter = _frameWriter
                 });
 
-                _currentHeadersStream.Reset();
-                _headerFlags = _incomingFrame.HeadersFlags;
+                if ((_incomingFrame.HeadersFlags & Http2HeadersFrameFlags.END_STREAM) == Http2HeadersFrameFlags.END_STREAM)
+                {
+                    await _currentHeadersStream.OnDataAsync(Constants.EmptyData, endStream: true);
+                }
 
-                await DecodeHeadersAsync(application, _incomingFrame.HeadersEndHeaders, _incomingFrame.HeadersPayload);
+                _currentHeadersStream.Reset();
+
+                var endHeaders = (_incomingFrame.HeadersFlags & Http2HeadersFrameFlags.END_HEADERS) == Http2HeadersFrameFlags.END_HEADERS;
+                await DecodeHeadersAsync(application, endHeaders, _incomingFrame.HeadersPayload);
             }
         }
 
@@ -573,7 +436,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http2
                 throw new Http2ConnectionErrorException(CoreStrings.FormatHttp2ErrorStreamSelfDependency(_incomingFrame.Type, _incomingFrame.StreamId), Http2ErrorCode.PROTOCOL_ERROR);
             }
 
-            if (_incomingFrame.PayloadLength != 5)
+            if (_incomingFrame.Length != 5)
             {
                 throw new Http2ConnectionErrorException(CoreStrings.FormatHttp2ErrorUnexpectedFrameLength(_incomingFrame.Type, 5), Http2ErrorCode.FRAME_SIZE_ERROR);
             }
@@ -593,18 +456,22 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http2
                 throw new Http2ConnectionErrorException(CoreStrings.FormatHttp2ErrorStreamIdZero(_incomingFrame.Type), Http2ErrorCode.PROTOCOL_ERROR);
             }
 
-            if (_incomingFrame.PayloadLength != 4)
+            if (_incomingFrame.Length != 4)
             {
                 throw new Http2ConnectionErrorException(CoreStrings.FormatHttp2ErrorUnexpectedFrameLength(_incomingFrame.Type, 4), Http2ErrorCode.FRAME_SIZE_ERROR);
             }
 
             ThrowIfIncomingFrameSentToIdleStream();
-            AbortStream(_incomingFrame.StreamId, new IOException(CoreStrings.Http2StreamResetByClient));
+
+            if (_streams.TryGetValue(_incomingFrame.StreamId, out var stream))
+            {
+                stream.Abort(abortReason: null);
+            }
 
             return Task.CompletedTask;
         }
 
-        private async Task ProcessSettingsFrameAsync()
+        private Task ProcessSettingsFrameAsync()
         {
             if (_currentHeadersStream != null)
             {
@@ -616,53 +483,20 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http2
                 throw new Http2ConnectionErrorException(CoreStrings.FormatHttp2ErrorStreamIdNotZero(_incomingFrame.Type), Http2ErrorCode.PROTOCOL_ERROR);
             }
 
-            if (_incomingFrame.SettingsAck)
+            if ((_incomingFrame.SettingsFlags & Http2SettingsFrameFlags.ACK) == Http2SettingsFrameFlags.ACK && _incomingFrame.Length != 0)
             {
-                if (_incomingFrame.PayloadLength != 0)
-                {
-                    throw new Http2ConnectionErrorException(CoreStrings.Http2ErrorSettingsAckLengthNotZero, Http2ErrorCode.FRAME_SIZE_ERROR);
-                }
-
-                return;
+                throw new Http2ConnectionErrorException(CoreStrings.Http2ErrorSettingsAckLengthNotZero, Http2ErrorCode.FRAME_SIZE_ERROR);
             }
 
-            if (_incomingFrame.PayloadLength % 6 != 0)
+            if (_incomingFrame.Length % 6 != 0)
             {
                 throw new Http2ConnectionErrorException(CoreStrings.Http2ErrorSettingsLengthNotMultipleOfSix, Http2ErrorCode.FRAME_SIZE_ERROR);
             }
 
             try
             {
-                // int.MaxValue is the largest allowed windows size.
-                var previousInitialWindowSize = (int)_clientSettings.InitialWindowSize;
-                var previousMaxFrameSize = _clientSettings.MaxFrameSize;
-
-                _clientSettings.Update(_incomingFrame.GetSettings());
-
-                // Ack before we update the windows, they could send data immediately.
-                await _frameWriter.WriteSettingsAckAsync();
-
-                if (_clientSettings.MaxFrameSize != previousMaxFrameSize)
-                {
-                    _frameWriter.UpdateMaxFrameSize(_clientSettings.MaxFrameSize);
-                }
-
-                // This difference can be negative.
-                var windowSizeDifference = (int)_clientSettings.InitialWindowSize - previousInitialWindowSize;
-
-                if (windowSizeDifference != 0)
-                {
-                    foreach (var stream in _streams.Values)
-                    {
-                        if (!stream.TryUpdateOutputWindow(windowSizeDifference))
-                        {
-                            // This means that this caused a stream window to become larger than int.MaxValue.
-                            // This can never happen with a well behaved client and MUST be treated as a connection error.
-                            // https://httpwg.org/specs/rfc7540.html#rfc.section.6.9.2
-                            throw new Http2ConnectionErrorException(CoreStrings.Http2ErrorInitialWindowSizeInvalid, Http2ErrorCode.FLOW_CONTROL_ERROR);
-                        }
-                    }
-                }
+                _clientSettings.ParseFrame(_incomingFrame);
+                return _frameWriter.WriteSettingsAckAsync();
             }
             catch (Http2SettingsParameterOutOfRangeException ex)
             {
@@ -684,12 +518,12 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http2
                 throw new Http2ConnectionErrorException(CoreStrings.FormatHttp2ErrorStreamIdNotZero(_incomingFrame.Type), Http2ErrorCode.PROTOCOL_ERROR);
             }
 
-            if (_incomingFrame.PayloadLength != 8)
+            if (_incomingFrame.Length != 8)
             {
                 throw new Http2ConnectionErrorException(CoreStrings.FormatHttp2ErrorUnexpectedFrameLength(_incomingFrame.Type, 8), Http2ErrorCode.FRAME_SIZE_ERROR);
             }
 
-            if (_incomingFrame.PingAck)
+            if ((_incomingFrame.PingFlags & Http2PingFrameFlags.ACK) == Http2PingFrameFlags.ACK)
             {
                 // TODO: verify that payload is equal to the outgoing PING frame
                 return Task.CompletedTask;
@@ -710,8 +544,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http2
                 throw new Http2ConnectionErrorException(CoreStrings.FormatHttp2ErrorStreamIdNotZero(_incomingFrame.Type), Http2ErrorCode.PROTOCOL_ERROR);
             }
 
-            StopProcessingNextRequest(sendGracefulGoAway: false);
-
+            StopProcessingNextRequest();
             return Task.CompletedTask;
         }
 
@@ -722,7 +555,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http2
                 throw new Http2ConnectionErrorException(CoreStrings.FormatHttp2ErrorHeadersInterleaved(_incomingFrame.Type, _incomingFrame.StreamId, _currentHeadersStream.StreamId), Http2ErrorCode.PROTOCOL_ERROR);
             }
 
-            if (_incomingFrame.PayloadLength != 4)
+            if (_incomingFrame.Length != 4)
             {
                 throw new Http2ConnectionErrorException(CoreStrings.FormatHttp2ErrorUnexpectedFrameLength(_incomingFrame.Type, 4), Http2ErrorCode.FRAME_SIZE_ERROR);
             }
@@ -749,27 +582,6 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http2
                 throw new Http2ConnectionErrorException(CoreStrings.Http2ErrorWindowUpdateIncrementZero, Http2ErrorCode.PROTOCOL_ERROR);
             }
 
-            if (_incomingFrame.StreamId == 0)
-            {
-                if (!_frameWriter.TryUpdateConnectionWindow(_incomingFrame.WindowUpdateSizeIncrement))
-                {
-                    throw new Http2ConnectionErrorException(CoreStrings.Http2ErrorWindowUpdateSizeInvalid, Http2ErrorCode.FLOW_CONTROL_ERROR);
-                }
-            }
-            else if (_streams.TryGetValue(_incomingFrame.StreamId, out var stream))
-            {
-                if (!stream.TryUpdateOutputWindow(_incomingFrame.WindowUpdateSizeIncrement))
-                {
-                    throw new Http2StreamErrorException(_incomingFrame.StreamId, CoreStrings.Http2ErrorWindowUpdateSizeInvalid, Http2ErrorCode.FLOW_CONTROL_ERROR);
-                }
-            }
-            else
-            {
-                // The stream was not found in the dictionary which means the stream was probably closed. This can
-                // happen when the client sends a window update for a stream right as the server closes the same stream
-                // Since this is an unavoidable race, we just ignore the window update frame.
-            }
-
             return Task.CompletedTask;
         }
 
@@ -785,13 +597,15 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http2
                 throw new Http2ConnectionErrorException(CoreStrings.FormatHttp2ErrorHeadersInterleaved(_incomingFrame.Type, _incomingFrame.StreamId, _currentHeadersStream.StreamId), Http2ErrorCode.PROTOCOL_ERROR);
             }
 
+            var endHeaders = (_incomingFrame.ContinuationFlags & Http2ContinuationFrameFlags.END_HEADERS) == Http2ContinuationFrameFlags.END_HEADERS;
+
             if (_requestHeaderParsingState == RequestHeaderParsingState.Trailers)
             {
-                return DecodeTrailersAsync(_incomingFrame.ContinuationEndHeaders, _incomingFrame.Payload);
+                return DecodeTrailersAsync(endHeaders, _incomingFrame.Payload);
             }
             else
             {
-                return DecodeHeadersAsync(application, _incomingFrame.ContinuationEndHeaders, _incomingFrame.Payload);
+                return DecodeHeadersAsync(application, endHeaders, _incomingFrame.Payload);
             }
         }
 
@@ -809,26 +623,19 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http2
         {
             try
             {
-                lock (_stateLock)
+                _hpackDecoder.Decode(payload, endHeaders, handler: this);
+
+                if (endHeaders)
                 {
-                    _highestOpenedStreamId = _currentHeadersStream.StreamId;
-                    _hpackDecoder.Decode(payload, endHeaders, handler: this);
-
-                    if (endHeaders)
-                    {
-                        if (_state != Http2ConnectionState.Closed)
-                        {
-                            StartStream(application);
-                        }
-
-                        ResetRequestHeaderParsingState();
-                    }
+                    StartStream(application);
+                    ResetRequestHeaderParsingState();
                 }
             }
-            catch (Http2StreamErrorException)
+            catch (Http2StreamErrorException ex)
             {
+                Log.Http2StreamError(ConnectionId, ex);
                 ResetRequestHeaderParsingState();
-                throw;
+                return _frameWriter.WriteRstStreamAsync(ex.StreamId, ex.ErrorCode);
             }
 
             return Task.CompletedTask;
@@ -840,8 +647,9 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http2
 
             if (endHeaders)
             {
-                _currentHeadersStream.OnEndStreamReceived();
+                var endStreamTask = _currentHeadersStream.OnDataAsync(Constants.EmptyData, endStream: true);
                 ResetRequestHeaderParsingState();
+                return endStreamTask;
             }
 
             return Task.CompletedTask;
@@ -857,36 +665,20 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http2
                 throw new Http2StreamErrorException(_currentHeadersStream.StreamId, CoreStrings.Http2ErrorMissingMandatoryPseudoHeaderFields, Http2ErrorCode.PROTOCOL_ERROR);
             }
 
-            if (_streams.Count >= _serverSettings.MaxConcurrentStreams)
-            {
-                throw new Http2StreamErrorException(_currentHeadersStream.StreamId, CoreStrings.Http2ErrorMaxStreams, Http2ErrorCode.REFUSED_STREAM);
-            }
-
-            // This must be initialized before we offload the request or else we may start processing request body frames without it.
-            _currentHeadersStream.InputRemaining = _currentHeadersStream.RequestHeaders.ContentLength;
-
-            // This must wait until we've received all of the headers so we can verify the content-length.
-            if ((_headerFlags & Http2HeadersFrameFlags.END_STREAM) == Http2HeadersFrameFlags.END_STREAM)
-            {
-                _currentHeadersStream.OnEndStreamReceived();
-            }
-
             _streams[_incomingFrame.StreamId] = _currentHeadersStream;
-            // Must not allow app code to block the connection handling loop.
-            ThreadPool.UnsafeQueueUserWorkItem(state =>
-            {
-                var (app, currentStream) = (Tuple<IHttpApplication<TContext>, Http2Stream>)state;
-                _ = currentStream.ProcessRequestsAsync(app);
-            },
-            new Tuple<IHttpApplication<TContext>, Http2Stream>(application, _currentHeadersStream));
+            _ = _currentHeadersStream.ProcessRequestsAsync(application);
         }
 
         private void ResetRequestHeaderParsingState()
         {
+            if (_requestHeaderParsingState != RequestHeaderParsingState.Trailers)
+            {
+                _highestOpenedStreamId = _currentHeadersStream.StreamId;
+            }
+
             _currentHeadersStream = null;
             _requestHeaderParsingState = RequestHeaderParsingState.Ready;
             _parsedPseudoHeaderFields = PseudoHeaderFields.None;
-            _headerFlags = Http2HeadersFrameFlags.NONE;
             _isMethodConnect = false;
         }
 
@@ -909,39 +701,9 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http2
             }
         }
 
-        private void AbortStream(int streamId, IOException error)
-        {
-            if (_streams.TryGetValue(streamId, out var stream))
-            {
-                stream.Abort(error);
-            }
-        }
-
         void IHttp2StreamLifetimeHandler.OnStreamCompleted(int streamId)
         {
-            lock (_stateLock)
-            {
-                _streams.TryRemove(streamId, out _);
-
-                if (_streams.IsEmpty)
-                {
-                    if (_state == Http2ConnectionState.Closing)
-                    {
-                        _frameWriter.WriteGoAwayAsync(_highestOpenedStreamId, Http2ErrorCode.NO_ERROR);
-                        UpdateState(Http2ConnectionState.Closed);
-
-                        // Wake up request processing loop so the connection can complete if there are no pending requests
-                        Input.CancelPendingRead();
-                    }
-
-
-                    if (_state != Http2ConnectionState.Open)
-                    {
-                        // Complete the task waiting on all streams to finish
-                        _streamsCompleted.TrySetResult(null);
-                    }
-                }
-            }
+            _streams.TryRemove(streamId, out _);
         }
 
         public void OnHeader(Span<byte> name, Span<byte> value)
@@ -1036,6 +798,9 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http2
                 return false;
             }
 
+            // Skip ':'
+            name = name.Slice(1);
+
             if (name.SequenceEqual(_pathBytes))
             {
                 headerField = PseudoHeaderFields.Path;
@@ -1067,19 +832,6 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http2
         private static bool IsConnectionSpecificHeaderField(Span<byte> name, Span<byte> value)
         {
             return name.SequenceEqual(_connectionBytes) || (name.SequenceEqual(_teBytes) && !value.SequenceEqual(_trailersBytes));
-        }
-
-        private void UpdateState(Http2ConnectionState state)
-        {
-            _state = state;
-            if (state == Http2ConnectionState.Closing)
-            {
-                Log.Http2ConnectionClosing(_context.ConnectionId);
-            }
-            else if (state == Http2ConnectionState.Closed)
-            {
-                Log.Http2ConnectionClosed(_context.ConnectionId, _highestOpenedStreamId);
-            }
         }
 
         void ITimeoutControl.SetTimeout(long ticks, TimeoutAction timeoutAction)

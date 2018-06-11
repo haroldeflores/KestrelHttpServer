@@ -3,7 +3,6 @@
 
 using System.Collections.Generic;
 using System.IO.Pipelines;
-using System.Threading;
 using Microsoft.AspNetCore.Connections.Features;
 using Microsoft.AspNetCore.Http.Features;
 
@@ -23,7 +22,7 @@ namespace Microsoft.AspNetCore.Connections
         {
             // We expect this to be overridden, but this helps maintain back compat
             // with implementations of ConnectionContext that predate the addition of
-            // ConnectionContext.Abort()
+            // ConnectioContext.Abort()
             Features.Get<IConnectionLifetimeFeature>()?.Abort();
         }
 

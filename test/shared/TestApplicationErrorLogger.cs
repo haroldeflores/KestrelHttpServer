@@ -20,8 +20,6 @@ namespace Microsoft.AspNetCore.Testing
 
         public bool ThrowOnCriticalErrors { get; set; } = true;
 
-        public bool ThrowOnUngracefulShutdown { get; set; } = true;
-
         public ConcurrentQueue<LogMessage> Messages { get; } = new ConcurrentQueue<LogMessage>();
 
         public ConcurrentQueue<object> Scopes { get; } = new ConcurrentQueue<object>();
@@ -46,35 +44,25 @@ namespace Microsoft.AspNetCore.Testing
 
         public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception exception, Func<TState, Exception, string> formatter)
         {
-            var exceptionIsIgnored = IgnoredExceptions.Contains(exception?.GetType());
-
-            if (logLevel == LogLevel.Critical && ThrowOnCriticalErrors && !exceptionIsIgnored)
+#if true
+            if (logLevel == LogLevel.Critical && ThrowOnCriticalErrors)
+#endif
             {
                 var log = $"Log {logLevel}[{eventId}]: {formatter(state, exception)} {exception}";
 
                 Console.WriteLine(log);
 
-                if (logLevel == LogLevel.Critical && ThrowOnCriticalErrors && !exceptionIsIgnored)
+                if (logLevel == LogLevel.Critical && ThrowOnCriticalErrors && !IgnoredExceptions.Contains(exception.GetType()))
                 {
                     throw new Exception($"Unexpected critical error. {log}", exception);
                 }
             }
 
             // Fail tests where not all the connections close during server shutdown.
-            if (ThrowOnUngracefulShutdown &&
-                ((eventId.Id == 16 && eventId.Name == nameof(KestrelTrace.NotAllConnectionsClosedGracefully)) ||
-                 (eventId.Id == 21 && eventId.Name == nameof(KestrelTrace.NotAllConnectionsAborted))))
+            if (eventId.Id == 21 && eventId.Name == nameof(KestrelTrace.NotAllConnectionsAborted))
             {
-                var log = $"Log {logLevel}[{eventId}]: {formatter(state, exception)} {exception}";
+                var log = $"Log {logLevel}[{eventId}]: {formatter(state, exception)} {exception?.Message}";
                 throw new Exception($"Shutdown failure. {log}");
-            }
-
-            // We don't use nameof here because this is logged by the transports and we don't know which one is
-            // referenced in this shared source file.
-            if (eventId.Id == 14 && eventId.Name == "ConnectionError")
-            {
-                var log = $"Log {logLevel}[{eventId}]: {formatter(state, exception)} {exception}";
-                throw new Exception($"Unexpected connection error. {log}");
             }
 
             Messages.Enqueue(new LogMessage
