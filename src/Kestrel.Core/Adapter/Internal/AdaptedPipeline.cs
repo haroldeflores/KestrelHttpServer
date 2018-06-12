@@ -6,9 +6,7 @@ using System.IO;
 using System.IO.Pipelines;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http;
-using Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Infrastructure;
 using Microsoft.AspNetCore.Server.Kestrel.Transport.Abstractions.Internal;
-using Microsoft.Extensions.Logging;
 
 namespace Microsoft.AspNetCore.Server.Kestrel.Core.Adapter.Internal
 {
@@ -17,23 +15,22 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Adapter.Internal
         private static readonly int MinAllocBufferSize = KestrelMemoryPool.MinimumSegmentSize / 2;
 
         private readonly IDuplexPipe _transport;
+        private readonly IDuplexPipe _application;
 
         public AdaptedPipeline(IDuplexPipe transport,
+                               IDuplexPipe application,
                                Pipe inputPipe,
-                               Pipe outputPipe,
-                               IKestrelTrace log)
+                               Pipe outputPipe)
         {
             _transport = transport;
+            _application = application;
             Input = inputPipe;
             Output = outputPipe;
-            Log = log;
         }
 
         public Pipe Input { get; }
 
         public Pipe Output { get; }
-
-        public IKestrelTrace Log { get; }
 
         PipeReader IDuplexPipe.Input => Input.Reader;
 
@@ -50,6 +47,8 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Adapter.Internal
 
         private async Task WriteOutputAsync(Stream stream)
         {
+            Exception error = null;
+
             try
             {
                 if (stream == null)
@@ -64,6 +63,13 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Adapter.Internal
 
                     try
                     {
+                        if (result.IsCanceled)
+                        {
+                            // Forward the cancellation to the transport pipe
+                            _application.Input.CancelPendingRead();
+                            break;
+                        }
+
                         if (buffer.IsEmpty)
                         {
                             if (result.IsCompleted)
@@ -76,11 +82,9 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Adapter.Internal
                         {
 #if NETCOREAPP2_1
                             await stream.WriteAsync(buffer.First);
-#elif NETSTANDARD2_0
+#else
                             var array = buffer.First.GetArray();
                             await stream.WriteAsync(array.Array, array.Offset, array.Count);
-#else
-#error TFMs need to be updated
 #endif
                         }
                         else
@@ -89,11 +93,9 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Adapter.Internal
                             {
 #if NETCOREAPP2_1
                                 await stream.WriteAsync(memory);
-#elif NETSTANDARD2_0
+#else
                                 var array = memory.GetArray();
                                 await stream.WriteAsync(array.Array, array.Offset, array.Count);
-#else
-#error TFMs need to be updated
 #endif
                             }
                         }
@@ -106,7 +108,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Adapter.Internal
             }
             catch (Exception ex)
             {
-                Log.LogError(0, ex, $"{nameof(AdaptedPipeline)}.{nameof(WriteOutputAsync)}");
+                error = ex;
             }
             finally
             {
@@ -133,11 +135,9 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Adapter.Internal
                     var outputBuffer = Input.Writer.GetMemory(MinAllocBufferSize);
 #if NETCOREAPP2_1
                     var bytesRead = await stream.ReadAsync(outputBuffer);
-#elif NETSTANDARD2_0
+#else
                     var array = outputBuffer.GetArray();
                     var bytesRead = await stream.ReadAsync(array.Array, array.Offset, array.Count);
-#else
-#error TFMs need to be updated
 #endif
                     Input.Writer.Advance(bytesRead);
 

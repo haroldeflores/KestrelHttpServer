@@ -10,8 +10,6 @@ using System.IO.Pipelines;
 using System.Net;
 using System.Threading;
 using System.Threading.Tasks;
-using Microsoft.AspNetCore.Connections;
-using Microsoft.AspNetCore.Connections.Features;
 using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.Server.Kestrel.Core.Adapter.Internal;
@@ -107,10 +105,6 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal
         {
             try
             {
-                // TODO: When we start tracking all connection middleware for shutdown, go back
-                // to logging connections tart and stop in ConnectionDispatcher so we get these
-                // logs for all connection middleware.
-                Log.ConnectionStart(ConnectionId);
                 KestrelEventSource.Log.ConnectionStart(this);
 
                 AdaptedPipeline adaptedPipeline = null;
@@ -125,9 +119,9 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal
                 if (_context.ConnectionAdapters.Count > 0)
                 {
                     adaptedPipeline = new AdaptedPipeline(_adaptedTransport,
+                                                          application,
                                                           new Pipe(AdaptedInputPipeOptions),
-                                                          new Pipe(AdaptedOutputPipeOptions),
-                                                          Log);
+                                                          new Pipe(AdaptedOutputPipeOptions));
 
                     _adaptedTransport = adaptedPipeline;
                 }
@@ -202,7 +196,6 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal
                     _context.ServiceContext.ConnectionManager.UpgradedConnectionCount.ReleaseOne();
                 }
 
-                Log.ConnectionStop(ConnectionId);
                 KestrelEventSource.Log.ConnectionStop(this);
             }
         }
@@ -224,7 +217,6 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal
                 LocalEndPoint = LocalEndPoint,
                 RemoteEndPoint = RemoteEndPoint,
                 ServiceContext = _context.ServiceContext,
-                ConnectionContext = _context.ConnectionContext,
                 TimeoutControl = this,
                 Transport = transport,
                 Application = application
@@ -246,8 +238,10 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal
             });
         }
 
-        public void OnConnectionClosed()
+        public void OnConnectionClosed(Exception ex)
         {
+            Abort(ex);
+
             _socketClosedTcs.TrySetResult(null);
         }
 
@@ -258,13 +252,15 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal
                 switch (_protocolSelectionState)
                 {
                     case ProtocolSelectionState.Initializing:
-                        CloseUninitializedConnection(abortReason: null);
-                        _protocolSelectionState = ProtocolSelectionState.Aborted;
+                        CloseUninitializedConnection();
+                        _protocolSelectionState = ProtocolSelectionState.Stopped;
                         break;
                     case ProtocolSelectionState.Selected:
                         _requestProcessor.StopProcessingNextRequest();
+                        _protocolSelectionState = ProtocolSelectionState.Stopping;
                         break;
-                    case ProtocolSelectionState.Aborted:
+                    case ProtocolSelectionState.Stopping:
+                    case ProtocolSelectionState.Stopped:
                         break;
                 }
             }
@@ -272,47 +268,28 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal
             return _lifetimeTask;
         }
 
-        public void OnInputOrOutputCompleted()
+        public void Abort(Exception ex)
         {
             lock (_protocolSelectionLock)
             {
                 switch (_protocolSelectionState)
                 {
                     case ProtocolSelectionState.Initializing:
-                        CloseUninitializedConnection(abortReason: null);
-                        _protocolSelectionState = ProtocolSelectionState.Aborted;
+                        CloseUninitializedConnection();
                         break;
                     case ProtocolSelectionState.Selected:
-                        _requestProcessor.OnInputOrOutputCompleted();
-                        break;
-                    case ProtocolSelectionState.Aborted:
-                        break;
-                }
-
-            }
-        }
-
-        public void Abort(ConnectionAbortedException ex)
-        {
-            lock (_protocolSelectionLock)
-            {
-                switch (_protocolSelectionState)
-                {
-                    case ProtocolSelectionState.Initializing:
-                        CloseUninitializedConnection(ex);
-                        break;
-                    case ProtocolSelectionState.Selected:
+                    case ProtocolSelectionState.Stopping:
                         _requestProcessor.Abort(ex);
                         break;
-                    case ProtocolSelectionState.Aborted:
+                    case ProtocolSelectionState.Stopped:
                         break;
                 }
 
-                _protocolSelectionState = ProtocolSelectionState.Aborted;
+                _protocolSelectionState = ProtocolSelectionState.Stopped;
             }
         }
 
-        public Task AbortAsync(ConnectionAbortedException ex)
+        public Task AbortAsync(Exception ex)
         {
             Abort(ex);
 
@@ -393,7 +370,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal
 
         public void Tick(DateTimeOffset now)
         {
-            if (_protocolSelectionState == ProtocolSelectionState.Aborted)
+            if (_protocolSelectionState == ProtocolSelectionState.Stopped)
             {
                 // It's safe to check for timeouts on a dead connection,
                 // but try not to in order to avoid extraneous logs.
@@ -439,7 +416,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal
                             break;
                         case TimeoutAction.AbortConnection:
                             // This is actually supported with HTTP/2!
-                            Abort(new ConnectionAbortedException(CoreStrings.ConnectionTimedOutByServer));
+                            Abort(new TimeoutException());
                             break;
                     }
                 }
@@ -502,7 +479,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal
                 {
                     RequestTimedOut = true;
                     Log.ResponseMininumDataRateNotSatisfied(_http1Connection.ConnectionIdFeature, _http1Connection.TraceIdentifier);
-                    Abort(new ConnectionAbortedException(CoreStrings.ConnectionTimedBecauseResponseMininumDataRateNotSatisfied));
+                    Abort(new TimeoutException());
                 }
             }
         }
@@ -642,11 +619,13 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal
             ResetTimeout(timeSpan.Ticks, TimeoutAction.AbortConnection);
         }
 
-        private void CloseUninitializedConnection(ConnectionAbortedException abortReason)
+        private void CloseUninitializedConnection()
         {
             Debug.Assert(_adaptedTransport != null);
 
-            _context.ConnectionContext.Abort(abortReason);
+            // CancelPendingRead signals the transport directly to close the connection
+            // without any potential interference from connection adapters.
+            _context.Application.Input.CancelPendingRead();
 
             _adaptedTransport.Input.Complete();
             _adaptedTransport.Output.Complete();
@@ -656,7 +635,8 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal
         {
             Initializing,
             Selected,
-            Aborted
+            Stopping,
+            Stopped
         }
     }
 }

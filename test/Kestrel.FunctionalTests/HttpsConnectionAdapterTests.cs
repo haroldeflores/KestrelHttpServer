@@ -12,7 +12,6 @@ using System.Net.Sockets;
 using System.Security.Authentication;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
-using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Features;
@@ -153,12 +152,10 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
                         {
                             Assert.NotNull(connection);
                             Assert.NotNull(connection.Features.Get<SslStream>());
-#if NETCOREAPP2_2
+#if NETCOREAPP2_1
                             Assert.Equal("localhost", name);
-#elif NET461
-                            Assert.Null(name);
 #else
-#error TFMs need to be updated
+                            Assert.Null(name);
 #endif
                             selectorCalled++;
                             return _x509Certificate2;
@@ -195,12 +192,10 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
                         {
                             Assert.NotNull(connection);
                             Assert.NotNull(connection.Features.Get<SslStream>());
-#if NETCOREAPP2_2
+#if NETCOREAPP2_1
                             Assert.Equal("localhost", name);
-#elif NET461
-                            Assert.Null(name);
 #else
-#error TFMs need to be updated
+                            Assert.Null(name);
 #endif
                             selectorCalled++;
                             if (selectorCalled == 1)
@@ -285,12 +280,10 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
                         {
                             Assert.NotNull(connection);
                             Assert.NotNull(connection.Features.Get<SslStream>());
-#if NETCOREAPP2_2
+#if NETCOREAPP2_1
                             Assert.Equal("localhost", name);
-#elif NET461
-                            Assert.Null(name);
 #else
-#error TFMs need to be updated
+                            Assert.Null(name);
 #endif
                             selectorCalled++;
                             return _x509Certificate2;
@@ -346,14 +339,11 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
             }
         }
 
-        [Theory]
-        [InlineData(HttpProtocols.Http1)]
-        [InlineData(HttpProtocols.Http1AndHttp2)] // Make sure Http/1.1 doesn't regress with Http/2 enabled.
-        public async Task CertificatePassedToHttpContext(HttpProtocols httpProtocols)
+        [Fact]
+        public async Task CertificatePassedToHttpContext()
         {
             var listenOptions = new ListenOptions(new IPEndPoint(IPAddress.Loopback, 0))
             {
-                Protocols = httpProtocols,
                 ConnectionAdapters =
                 {
                     new HttpsConnectionAdapter(new HttpsConnectionAdapterOptions

@@ -93,7 +93,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Transport.Libuv.Internal
             try
             {
                 pipe.Init(Thread.Loop, Thread.QueueCloseHandle, false);
-
+                
                 if (!useFileHandle)
                 {
                     pipe.Bind(EndPointInformation.SocketPath);
@@ -172,11 +172,6 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Transport.Libuv.Internal
                 listenSocket.Accept(acceptSocket);
                 DispatchConnection(acceptSocket);
             }
-            catch (UvException ex) when (LibuvConstants.IsConnectionReset(ex.StatusCode))
-            {
-                Log.ConnectionReset("(null)");
-                acceptSocket?.Dispose();
-            }
             catch (UvException ex)
             {
                 Log.LogError(0, ex, "Listener.OnConnection");
@@ -186,9 +181,8 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Transport.Libuv.Internal
 
         protected virtual void DispatchConnection(UvStreamHandle socket)
         {
-            // REVIEW: This task should be tracked by the server for graceful shutdown
-            // Today it's handled specifically for http but not for aribitrary middleware
-            _ = HandleConnectionAsync(socket);
+            var connection = new LibuvConnection(this, socket);
+            _ = connection.Start();
         }
 
         public virtual async Task DisposeAsync()

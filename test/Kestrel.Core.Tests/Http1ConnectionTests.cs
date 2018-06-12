@@ -11,7 +11,6 @@ using System.Linq;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
-using Microsoft.AspNetCore.Connections;
 using Microsoft.AspNetCore.Connections.Features;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Features;
@@ -59,7 +58,6 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
             _http1ConnectionContext = new Http1ConnectionContext
             {
                 ServiceContext = _serviceContext,
-                ConnectionContext = Mock.Of<ConnectionContext>(),
                 ConnectionFeatures = connectionFeatures,
                 MemoryPool = _pipelineFactory,
                 TimeoutControl = _timeoutControl.Object,
@@ -598,7 +596,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
             _http1Connection.StopProcessingNextRequest();
             Assert.IsNotType<Task<Task>>(requestProcessingTask);
 
-            await requestProcessingTask.DefaultTimeout();
+            await requestProcessingTask.TimeoutAfter(TestConstants.DefaultTimeout);
             _application.Output.Complete();
         }
 
@@ -734,7 +732,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
             Assert.Equal(header0Count + header1Count, _http1Connection.RequestHeaders.Count);
 
             await _application.Output.WriteAsync(Encoding.ASCII.GetBytes("\r\n"));
-            await requestProcessingTask.DefaultTimeout();
+            await requestProcessingTask.TimeoutAfter(TestConstants.DefaultTimeout);
         }
 
         [Theory]
@@ -811,7 +809,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
 
             var data = Encoding.ASCII.GetBytes("POST / HTTP/1.1\r\nHost:\r\nConnection: close\r\ncontent-length: 1\r\n\r\n");
             await _application.Output.WriteAsync(data);
-            await requestProcessingTask.DefaultTimeout();
+            await requestProcessingTask.TimeoutAfter(TestConstants.DefaultTimeout);
 
             mockMessageBody.Verify(body => body.ConsumeAsync(), Times.Once);
         }
@@ -956,6 +954,21 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
                 return data;
             }
         }
+
+        public static TheoryData<TimeSpan> RequestBodyTimeoutDataValid => new TheoryData<TimeSpan>
+        {
+            TimeSpan.FromTicks(1),
+            TimeSpan.MaxValue,
+            Timeout.InfiniteTimeSpan,
+            TimeSpan.FromMilliseconds(-1) // Same as Timeout.InfiniteTimeSpan
+        };
+
+        public static TheoryData<TimeSpan> RequestBodyTimeoutDataInvalid => new TheoryData<TimeSpan>
+        {
+            TimeSpan.MinValue,
+            TimeSpan.FromTicks(-1),
+            TimeSpan.Zero
+        };
 
         public static TheoryData<MinDataRate> MinDataRateData => new TheoryData<MinDataRate>
         {

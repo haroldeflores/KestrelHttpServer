@@ -158,8 +158,6 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Https.Internal
                 if ((_options.HttpProtocols & HttpProtocols.Http2) != 0)
                 {
                     sslOptions.ApplicationProtocols.Add(SslApplicationProtocol.Http2);
-                    // https://tools.ietf.org/html/rfc7540#section-9.2.1
-                    sslOptions.AllowRenegotiation = false;
                 }
 
                 if ((_options.HttpProtocols & HttpProtocols.Http1) != 0)
@@ -168,7 +166,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Https.Internal
                 }
 
                 await sslStream.AuthenticateAsServerAsync(sslOptions, CancellationToken.None);
-#elif NETSTANDARD2_0 // No ALPN support
+#else
                 var serverCert = _serverCertificate;
                 if (_serverCertificateSelector != null)
                 {
@@ -181,8 +179,6 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Https.Internal
                 }
                 await sslStream.AuthenticateAsServerAsync(serverCert, certificateRequired,
                         _options.SslProtocols, _options.CheckCertificateRevocation);
-#else
-#error TFMs need to be updated
 #endif
             }
             catch (OperationCanceledException)
@@ -205,9 +201,6 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Https.Internal
 #if NETCOREAPP2_1
             feature.ApplicationProtocol = sslStream.NegotiatedApplicationProtocol.Protocol;
             context.Features.Set<ITlsApplicationProtocolFeature>(feature);
-#elif NETSTANDARD2_0 // No ALPN support
-#else
-#error TFMs need to be updated
 #endif
             feature.ClientCertificate = ConvertToX509Certificate2(sslStream.RemoteCertificate);
 

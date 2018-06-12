@@ -89,13 +89,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http2
 
         public IFeatureCollection ConnectionFeatures => _context.ConnectionFeatures;
 
-        public void OnInputOrOutputCompleted()
-        {
-            _stopping = true;
-            _frameWriter.Abort(ex: null);
-        }
-
-        public void Abort(ConnectionAbortedException ex)
+        public void Abort(Exception ex)
         {
             _stopping = true;
             _frameWriter.Abort(ex);
@@ -157,7 +151,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http2
                     {
                         if (!readableBuffer.IsEmpty)
                         {
-                            if (Http2FrameReader.ReadFrame(readableBuffer, _incomingFrame, _serverSettings.MaxFrameSize, out consumed, out examined))
+                            if (Http2FrameReader.ReadFrame(readableBuffer, _incomingFrame, out consumed, out examined))
                             {
                                 Log.LogTrace($"Connection id {ConnectionId} received {_incomingFrame.Type} frame with flags 0x{_incomingFrame.Flags:x} and length {_incomingFrame.Length} for stream ID {_incomingFrame.StreamId}");
                                 await ProcessFrameAsync<TContext>(application);
@@ -208,7 +202,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http2
                 {
                     foreach (var stream in _streams.Values)
                     {
-                        stream.Http2Abort(error);
+                        stream.Abort(error);
                     }
 
                     await _frameWriter.WriteGoAwayAsync(_highestOpenedStreamId, errorCode);
@@ -470,7 +464,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http2
 
             if (_streams.TryGetValue(_incomingFrame.StreamId, out var stream))
             {
-                stream.Abort(abortReason: null);
+                stream.Abort(error: null);
             }
 
             return Task.CompletedTask;

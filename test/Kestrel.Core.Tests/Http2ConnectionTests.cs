@@ -213,7 +213,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
                     sem.Release();
                 });
 
-                await sem.WaitAsync().DefaultTimeout();
+                await sem.WaitAsync().TimeoutAfter(TestConstants.DefaultTimeout);
             };
 
             _largeHeadersApplication = context =>
@@ -241,7 +241,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
                     sem.Release();
                 });
 
-                await sem.WaitAsync().DefaultTimeout();
+                await sem.WaitAsync().TimeoutAfter(TestConstants.DefaultTimeout);
 
                 _runningStreams[streamIdFeature.StreamId].TrySetResult(null);
             };
@@ -261,7 +261,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
                     sem.Release();
                 });
 
-                await sem.WaitAsync().DefaultTimeout();
+                await sem.WaitAsync().TimeoutAfter(TestConstants.DefaultTimeout);
 
                 await context.Response.Body.FlushAsync();
 
@@ -287,38 +287,12 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
 
         public void Dispose()
         {
-            _pair.Application.Input.Complete();
-            _pair.Application.Output.Complete();
-            _pair.Transport.Input.Complete();
-            _pair.Transport.Output.Complete();
             _memoryPool.Dispose();
         }
 
         void IHttpHeadersHandler.OnHeader(Span<byte> name, Span<byte> value)
         {
             _decodedHeaders[name.GetAsciiStringNonNullCharacters()] = value.GetAsciiStringNonNullCharacters();
-        }
-
-        [Fact]
-        public async Task Frame_Received_OverMaxSize_FrameError()
-        {
-            await InitializeConnectionAsync(_echoApplication);
-
-            await StartStreamAsync(1, _browserRequestHeaders, endStream: false);
-            // Manually craft a frame where the size is too large. Our own frame class won't allow this.
-            // See Http2Frame.Length
-            var length = Http2Frame.MinAllowedMaxFrameSize + 1; // Too big
-            var frame = new byte[9 + length];
-            frame[0] = (byte)((length & 0x00ff0000) >> 16);
-            frame[1] = (byte)((length & 0x0000ff00) >> 8);
-            frame[2] = (byte)(length & 0x000000ff);
-            await SendAsync(frame);
-
-            await WaitForConnectionErrorAsync<Http2ConnectionErrorException>(
-                ignoreNonGoAwayFrames: true,
-                expectedLastStreamId: 1,
-                expectedErrorCode: Http2ErrorCode.FRAME_SIZE_ERROR,
-                expectedErrorMessage: CoreStrings.FormatHttp2ErrorFrameOverLimit(length, Http2Frame.MinAllowedMaxFrameSize));
         }
 
         [Fact]
@@ -1239,7 +1213,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
                 withLength: 0,
                 withFlags: (byte)Http2DataFrameFlags.END_STREAM,
                 withStreamId: 1);
-
+            
             await StopConnectionAsync(expectedLastStreamId: 1, ignoreNonGoAwayFrames: false);
 
             _hpackDecoder.Decode(headersFrame.HeadersPayload, endHeaders: false, handler: this);
@@ -2485,7 +2459,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
 
         private Task WaitForAllStreamsAsync()
         {
-            return Task.WhenAll(_runningStreams.Values.Select(tcs => tcs.Task)).DefaultTimeout();
+            return Task.WhenAll(_runningStreams.Values.Select(tcs => tcs.Task)).TimeoutAfter(TestConstants.DefaultTimeout);
         }
 
         private Task SendAsync(ReadOnlySpan<byte> span)
@@ -2816,7 +2790,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
                 {
                     Assert.True(buffer.Length > 0);
 
-                    if (Http2FrameReader.ReadFrame(buffer, frame, 16_384, out consumed, out examined))
+                    if (Http2FrameReader.ReadFrame(buffer, frame, out consumed, out examined))
                     {
                         return frame;
                     }
