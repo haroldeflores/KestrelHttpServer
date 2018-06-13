@@ -31,27 +31,27 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
 
         private static readonly IEnumerable<KeyValuePair<string, string>> _postRequestHeaders = new[]
         {
-            new KeyValuePair<string, string>(":method", "POST"),
-            new KeyValuePair<string, string>(":path", "/"),
-            new KeyValuePair<string, string>(":scheme", "http"),
-            new KeyValuePair<string, string>(":authority", "localhost:80"),
+            new KeyValuePair<string, string>(HeaderNames.Method, "POST"),
+            new KeyValuePair<string, string>(HeaderNames.Path, "/"),
+            new KeyValuePair<string, string>(HeaderNames.Scheme, "http"),
+            new KeyValuePair<string, string>(HeaderNames.Authority, "localhost:80"),
         };
 
         private static readonly IEnumerable<KeyValuePair<string, string>> _expectContinueRequestHeaders = new[]
         {
-            new KeyValuePair<string, string>(":method", "POST"),
-            new KeyValuePair<string, string>(":path", "/"),
-            new KeyValuePair<string, string>(":authority", "127.0.0.1"),
-            new KeyValuePair<string, string>(":scheme", "http"),
+            new KeyValuePair<string, string>(HeaderNames.Method, "POST"),
+            new KeyValuePair<string, string>(HeaderNames.Path, "/"),
+            new KeyValuePair<string, string>(HeaderNames.Authority, "127.0.0.1"),
+            new KeyValuePair<string, string>(HeaderNames.Scheme, "http"),
             new KeyValuePair<string, string>("expect", "100-continue"),
         };
 
         private static readonly IEnumerable<KeyValuePair<string, string>> _browserRequestHeaders = new[]
         {
-            new KeyValuePair<string, string>(":method", "GET"),
-            new KeyValuePair<string, string>(":path", "/"),
-            new KeyValuePair<string, string>(":scheme", "http"),
-            new KeyValuePair<string, string>(":authority", "localhost:80"),
+            new KeyValuePair<string, string>(HeaderNames.Method, "GET"),
+            new KeyValuePair<string, string>(HeaderNames.Path, "/"),
+            new KeyValuePair<string, string>(HeaderNames.Scheme, "http"),
+            new KeyValuePair<string, string>(HeaderNames.Authority, "localhost:80"),
             new KeyValuePair<string, string>("user-agent", "Mozilla/5.0 (X11; Ubuntu; Linux x86_64; rv:54.0) Gecko/20100101 Firefox/54.0"),
             new KeyValuePair<string, string>("accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"),
             new KeyValuePair<string, string>("accept-language", "en-US,en;q=0.5"),
@@ -67,10 +67,10 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
 
         private static readonly IEnumerable<KeyValuePair<string, string>> _oneContinuationRequestHeaders = new[]
         {
-            new KeyValuePair<string, string>(":method", "GET"),
-            new KeyValuePair<string, string>(":path", "/"),
-            new KeyValuePair<string, string>(":scheme", "http"),
-            new KeyValuePair<string, string>(":authority", "localhost:80"),
+            new KeyValuePair<string, string>(HeaderNames.Method, "GET"),
+            new KeyValuePair<string, string>(HeaderNames.Path, "/"),
+            new KeyValuePair<string, string>(HeaderNames.Scheme, "http"),
+            new KeyValuePair<string, string>(HeaderNames.Authority, "localhost:80"),
             new KeyValuePair<string, string>("a", _largeHeaderValue),
             new KeyValuePair<string, string>("b", _largeHeaderValue),
             new KeyValuePair<string, string>("c", _largeHeaderValue),
@@ -79,10 +79,10 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
 
         private static readonly IEnumerable<KeyValuePair<string, string>> _twoContinuationsRequestHeaders = new[]
         {
-            new KeyValuePair<string, string>(":method", "GET"),
-            new KeyValuePair<string, string>(":path", "/"),
-            new KeyValuePair<string, string>(":scheme", "http"),
-            new KeyValuePair<string, string>(":authority", "localhost:80"),
+            new KeyValuePair<string, string>(HeaderNames.Method, "GET"),
+            new KeyValuePair<string, string>(HeaderNames.Path, "/"),
+            new KeyValuePair<string, string>(HeaderNames.Scheme, "http"),
+            new KeyValuePair<string, string>(HeaderNames.Authority, "localhost:80"),
             new KeyValuePair<string, string>("a", _largeHeaderValue),
             new KeyValuePair<string, string>("b", _largeHeaderValue),
             new KeyValuePair<string, string>("c", _largeHeaderValue),
@@ -213,7 +213,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
                     sem.Release();
                 });
 
-                await sem.WaitAsync().TimeoutAfter(TestConstants.DefaultTimeout);
+                await sem.WaitAsync().DefaultTimeout();
             };
 
             _largeHeadersApplication = context =>
@@ -241,7 +241,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
                     sem.Release();
                 });
 
-                await sem.WaitAsync().TimeoutAfter(TestConstants.DefaultTimeout);
+                await sem.WaitAsync().DefaultTimeout();
 
                 _runningStreams[streamIdFeature.StreamId].TrySetResult(null);
             };
@@ -261,7 +261,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
                     sem.Release();
                 });
 
-                await sem.WaitAsync().TimeoutAfter(TestConstants.DefaultTimeout);
+                await sem.WaitAsync().DefaultTimeout();
 
                 await context.Response.Body.FlushAsync();
 
@@ -287,12 +287,38 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
 
         public void Dispose()
         {
+            _pair.Application.Input.Complete();
+            _pair.Application.Output.Complete();
+            _pair.Transport.Input.Complete();
+            _pair.Transport.Output.Complete();
             _memoryPool.Dispose();
         }
 
         void IHttpHeadersHandler.OnHeader(Span<byte> name, Span<byte> value)
         {
             _decodedHeaders[name.GetAsciiStringNonNullCharacters()] = value.GetAsciiStringNonNullCharacters();
+        }
+
+        [Fact]
+        public async Task Frame_Received_OverMaxSize_FrameError()
+        {
+            await InitializeConnectionAsync(_echoApplication);
+
+            await StartStreamAsync(1, _browserRequestHeaders, endStream: false);
+            // Manually craft a frame where the size is too large. Our own frame class won't allow this.
+            // See Http2Frame.Length
+            var length = Http2Frame.MinAllowedMaxFrameSize + 1; // Too big
+            var frame = new byte[9 + length];
+            frame[0] = (byte)((length & 0x00ff0000) >> 16);
+            frame[1] = (byte)((length & 0x0000ff00) >> 8);
+            frame[2] = (byte)(length & 0x000000ff);
+            await SendAsync(frame);
+
+            await WaitForConnectionErrorAsync<Http2ConnectionErrorException>(
+                ignoreNonGoAwayFrames: true,
+                expectedLastStreamId: 1,
+                expectedErrorCode: Http2ErrorCode.FRAME_SIZE_ERROR,
+                expectedErrorMessage: CoreStrings.FormatHttp2ErrorFrameOverLimit(length, Http2Frame.MinAllowedMaxFrameSize));
         }
 
         [Fact]
@@ -1052,9 +1078,9 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
         {
             var headers = new[]
             {
-                new KeyValuePair<string, string>(":method", "GET"),
-                new KeyValuePair<string, string>(":path", "/"),
-                new KeyValuePair<string, string>(":scheme", "http"),
+                new KeyValuePair<string, string>(HeaderNames.Method, "GET"),
+                new KeyValuePair<string, string>(HeaderNames.Path, "/"),
+                new KeyValuePair<string, string>(HeaderNames.Scheme, "http"),
                 new KeyValuePair<string, string>(":unknown", "0"),
             };
 
@@ -1066,10 +1092,10 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
         {
             var headers = new[]
             {
-                new KeyValuePair<string, string>(":method", "GET"),
-                new KeyValuePair<string, string>(":path", "/"),
-                new KeyValuePair<string, string>(":scheme", "http"),
-                new KeyValuePair<string, string>(":status", "200"),
+                new KeyValuePair<string, string>(HeaderNames.Method, "GET"),
+                new KeyValuePair<string, string>(HeaderNames.Path, "/"),
+                new KeyValuePair<string, string>(HeaderNames.Scheme, "http"),
+                new KeyValuePair<string, string>(HeaderNames.Status, "200"),
             };
 
             return HEADERS_Received_InvalidHeaderFields_StreamError(headers, expectedErrorMessage: CoreStrings.Http2ErrorResponsePseudoHeaderField);
@@ -1141,9 +1167,9 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
         {
             var headers = new[]
             {
-                new KeyValuePair<string, string>(":method", "GET"),
-                new KeyValuePair<string, string>(":path", "/"),
-                new KeyValuePair<string, string>(":scheme", "http"),
+                new KeyValuePair<string, string>(HeaderNames.Method, "GET"),
+                new KeyValuePair<string, string>(HeaderNames.Path, "/"),
+                new KeyValuePair<string, string>(HeaderNames.Scheme, "http"),
                 new KeyValuePair<string, string>("connection", "keep-alive")
             };
 
@@ -1155,9 +1181,9 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
         {
             var headers = new[]
             {
-                new KeyValuePair<string, string>(":method", "GET"),
-                new KeyValuePair<string, string>(":path", "/"),
-                new KeyValuePair<string, string>(":scheme", "http"),
+                new KeyValuePair<string, string>(HeaderNames.Method, "GET"),
+                new KeyValuePair<string, string>(HeaderNames.Path, "/"),
+                new KeyValuePair<string, string>(HeaderNames.Scheme, "http"),
                 new KeyValuePair<string, string>("te", "trailers, deflate")
             };
 
@@ -1169,9 +1195,9 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
         {
             var headers = new[]
             {
-                new KeyValuePair<string, string>(":method", "GET"),
-                new KeyValuePair<string, string>(":path", "/"),
-                new KeyValuePair<string, string>(":scheme", "http"),
+                new KeyValuePair<string, string>(HeaderNames.Method, "GET"),
+                new KeyValuePair<string, string>(HeaderNames.Path, "/"),
+                new KeyValuePair<string, string>(HeaderNames.Scheme, "http"),
                 new KeyValuePair<string, string>("te", "trailers")
             };
 
@@ -1196,10 +1222,10 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
         {
             var headers = new[]
             {
-                new KeyValuePair<string, string>(":method", "GET"),
-                new KeyValuePair<string, string>(":path", "/"),
-                new KeyValuePair<string, string>(":scheme", "http"),
-                new KeyValuePair<string, string>(":authority", "local=host:80"),
+                new KeyValuePair<string, string>(HeaderNames.Method, "GET"),
+                new KeyValuePair<string, string>(HeaderNames.Path, "/"),
+                new KeyValuePair<string, string>(HeaderNames.Scheme, "http"),
+                new KeyValuePair<string, string>(HeaderNames.Authority, "local=host:80"),
             };
             await InitializeConnectionAsync(_noopApplication);
 
@@ -1213,14 +1239,14 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
                 withLength: 0,
                 withFlags: (byte)Http2DataFrameFlags.END_STREAM,
                 withStreamId: 1);
-            
+
             await StopConnectionAsync(expectedLastStreamId: 1, ignoreNonGoAwayFrames: false);
 
             _hpackDecoder.Decode(headersFrame.HeadersPayload, endHeaders: false, handler: this);
 
             Assert.Equal(3, _decodedHeaders.Count);
             Assert.Contains("date", _decodedHeaders.Keys, StringComparer.OrdinalIgnoreCase);
-            Assert.Equal("400", _decodedHeaders[":status"]);
+            Assert.Equal("400", _decodedHeaders[HeaderNames.Status]);
             Assert.Equal("0", _decodedHeaders["content-length"]);
         }
 
@@ -1229,9 +1255,9 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
         {
             var headers = new[]
             {
-                new KeyValuePair<string, string>(":method", "GET"),
-                new KeyValuePair<string, string>(":path", "/"),
-                new KeyValuePair<string, string>(":scheme", "http"),
+                new KeyValuePair<string, string>(HeaderNames.Method, "GET"),
+                new KeyValuePair<string, string>(HeaderNames.Path, "/"),
+                new KeyValuePair<string, string>(HeaderNames.Scheme, "http"),
             };
             await InitializeConnectionAsync(_noopApplication);
 
@@ -1252,7 +1278,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
 
             Assert.Equal(3, _decodedHeaders.Count);
             Assert.Contains("date", _decodedHeaders.Keys, StringComparer.OrdinalIgnoreCase);
-            Assert.Equal("400", _decodedHeaders[":status"]);
+            Assert.Equal("400", _decodedHeaders[HeaderNames.Status]);
             Assert.Equal("0", _decodedHeaders["content-length"]);
         }
 
@@ -1261,9 +1287,9 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
         {
             var headers = new[]
             {
-                new KeyValuePair<string, string>(":method", "GET"),
-                new KeyValuePair<string, string>(":path", "/"),
-                new KeyValuePair<string, string>(":scheme", "http"),
+                new KeyValuePair<string, string>(HeaderNames.Method, "GET"),
+                new KeyValuePair<string, string>(HeaderNames.Path, "/"),
+                new KeyValuePair<string, string>(HeaderNames.Scheme, "http"),
                 new KeyValuePair<string, string>("Host", "host1"),
                 new KeyValuePair<string, string>("Host", "host2"),
             };
@@ -1286,7 +1312,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
 
             Assert.Equal(3, _decodedHeaders.Count);
             Assert.Contains("date", _decodedHeaders.Keys, StringComparer.OrdinalIgnoreCase);
-            Assert.Equal("400", _decodedHeaders[":status"]);
+            Assert.Equal("400", _decodedHeaders[HeaderNames.Status]);
             Assert.Equal("0", _decodedHeaders["content-length"]);
         }
 
@@ -1295,10 +1321,10 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
         {
             var headers = new[]
             {
-                new KeyValuePair<string, string>(":method", "GET"),
-                new KeyValuePair<string, string>(":path", "/"),
-                new KeyValuePair<string, string>(":scheme", "http"),
-                new KeyValuePair<string, string>(":authority", ""),
+                new KeyValuePair<string, string>(HeaderNames.Method, "GET"),
+                new KeyValuePair<string, string>(HeaderNames.Path, "/"),
+                new KeyValuePair<string, string>(HeaderNames.Scheme, "http"),
+                new KeyValuePair<string, string>(HeaderNames.Authority, ""),
             };
             await InitializeConnectionAsync(_noopApplication);
 
@@ -1319,7 +1345,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
 
             Assert.Equal(3, _decodedHeaders.Count);
             Assert.Contains("date", _decodedHeaders.Keys, StringComparer.OrdinalIgnoreCase);
-            Assert.Equal("200", _decodedHeaders[":status"]);
+            Assert.Equal("200", _decodedHeaders[HeaderNames.Status]);
             Assert.Equal("0", _decodedHeaders["content-length"]);
         }
 
@@ -1328,10 +1354,10 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
         {
             var headers = new[]
             {
-                new KeyValuePair<string, string>(":method", "GET"),
-                new KeyValuePair<string, string>(":path", "/"),
-                new KeyValuePair<string, string>(":scheme", "http"),
-                new KeyValuePair<string, string>(":authority", ""),
+                new KeyValuePair<string, string>(HeaderNames.Method, "GET"),
+                new KeyValuePair<string, string>(HeaderNames.Path, "/"),
+                new KeyValuePair<string, string>(HeaderNames.Scheme, "http"),
+                new KeyValuePair<string, string>(HeaderNames.Authority, ""),
                 new KeyValuePair<string, string>("Host", "abc"),
             };
             await InitializeConnectionAsync(_echoHost);
@@ -1353,7 +1379,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
 
             Assert.Equal(4, _decodedHeaders.Count);
             Assert.Contains("date", _decodedHeaders.Keys, StringComparer.OrdinalIgnoreCase);
-            Assert.Equal("200", _decodedHeaders[":status"]);
+            Assert.Equal("200", _decodedHeaders[HeaderNames.Status]);
             Assert.Equal("0", _decodedHeaders[HeaderNames.ContentLength]);
             Assert.Equal("", _decodedHeaders[HeaderNames.Host]);
         }
@@ -1363,10 +1389,10 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
         {
             var headers = new[]
             {
-                new KeyValuePair<string, string>(":method", "GET"),
-                new KeyValuePair<string, string>(":path", "/"),
-                new KeyValuePair<string, string>(":scheme", "http"),
-                new KeyValuePair<string, string>(":authority", "def"),
+                new KeyValuePair<string, string>(HeaderNames.Method, "GET"),
+                new KeyValuePair<string, string>(HeaderNames.Path, "/"),
+                new KeyValuePair<string, string>(HeaderNames.Scheme, "http"),
+                new KeyValuePair<string, string>(HeaderNames.Authority, "def"),
                 new KeyValuePair<string, string>("Host", "abc"),
             };
             await InitializeConnectionAsync(_echoHost);
@@ -1388,7 +1414,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
 
             Assert.Equal(4, _decodedHeaders.Count);
             Assert.Contains("date", _decodedHeaders.Keys, StringComparer.OrdinalIgnoreCase);
-            Assert.Equal("200", _decodedHeaders[":status"]);
+            Assert.Equal("200", _decodedHeaders[HeaderNames.Status]);
             Assert.Equal("0", _decodedHeaders[HeaderNames.ContentLength]);
             Assert.Equal("def", _decodedHeaders[HeaderNames.Host]);
         }
@@ -1398,9 +1424,9 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
         {
             var headers = new[]
             {
-                new KeyValuePair<string, string>(":method", "GET"),
-                new KeyValuePair<string, string>(":path", "/"),
-                new KeyValuePair<string, string>(":scheme", "http"),
+                new KeyValuePair<string, string>(HeaderNames.Method, "GET"),
+                new KeyValuePair<string, string>(HeaderNames.Path, "/"),
+                new KeyValuePair<string, string>(HeaderNames.Scheme, "http"),
                 new KeyValuePair<string, string>("Host", "abc"),
             };
             await InitializeConnectionAsync(_echoHost);
@@ -1422,7 +1448,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
 
             Assert.Equal(4, _decodedHeaders.Count);
             Assert.Contains("date", _decodedHeaders.Keys, StringComparer.OrdinalIgnoreCase);
-            Assert.Equal("200", _decodedHeaders[":status"]);
+            Assert.Equal("200", _decodedHeaders[HeaderNames.Status]);
             Assert.Equal("0", _decodedHeaders[HeaderNames.ContentLength]);
             Assert.Equal("abc", _decodedHeaders[HeaderNames.Host]);
         }
@@ -1432,10 +1458,10 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
         {
             var headers = new[]
             {
-                new KeyValuePair<string, string>(":method", "GET"),
-                new KeyValuePair<string, string>(":path", "/"),
-                new KeyValuePair<string, string>(":scheme", "http"),
-                new KeyValuePair<string, string>(":authority", "def"),
+                new KeyValuePair<string, string>(HeaderNames.Method, "GET"),
+                new KeyValuePair<string, string>(HeaderNames.Path, "/"),
+                new KeyValuePair<string, string>(HeaderNames.Scheme, "http"),
+                new KeyValuePair<string, string>(HeaderNames.Authority, "def"),
                 new KeyValuePair<string, string>("Host", "a=bc"),
             };
             await InitializeConnectionAsync(_echoHost);
@@ -1457,7 +1483,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
 
             Assert.Equal(4, _decodedHeaders.Count);
             Assert.Contains("date", _decodedHeaders.Keys, StringComparer.OrdinalIgnoreCase);
-            Assert.Equal("200", _decodedHeaders[":status"]);
+            Assert.Equal("200", _decodedHeaders[HeaderNames.Status]);
             Assert.Equal("0", _decodedHeaders[HeaderNames.ContentLength]);
             Assert.Equal("def", _decodedHeaders[HeaderNames.Host]);
         }
@@ -1467,10 +1493,10 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
         {
             var headers = new[]
             {
-                new KeyValuePair<string, string>(":method", "GET"),
-                new KeyValuePair<string, string>(":path", "/"),
-                new KeyValuePair<string, string>(":scheme", "http"),
-                new KeyValuePair<string, string>(":authority", "d=ef"),
+                new KeyValuePair<string, string>(HeaderNames.Method, "GET"),
+                new KeyValuePair<string, string>(HeaderNames.Path, "/"),
+                new KeyValuePair<string, string>(HeaderNames.Scheme, "http"),
+                new KeyValuePair<string, string>(HeaderNames.Authority, "d=ef"),
                 new KeyValuePair<string, string>("Host", "abc"),
             };
             await InitializeConnectionAsync(_echoHost);
@@ -1492,7 +1518,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
 
             Assert.Equal(3, _decodedHeaders.Count);
             Assert.Contains("date", _decodedHeaders.Keys, StringComparer.OrdinalIgnoreCase);
-            Assert.Equal("400", _decodedHeaders[":status"]);
+            Assert.Equal("400", _decodedHeaders[HeaderNames.Status]);
             Assert.Equal("0", _decodedHeaders[HeaderNames.ContentLength]);
         }
 
@@ -2216,7 +2242,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
 
             Assert.Equal(11, _decodedHeaders.Count);
             Assert.Contains("date", _decodedHeaders.Keys, StringComparer.OrdinalIgnoreCase);
-            Assert.Equal("200", _decodedHeaders[":status"]);
+            Assert.Equal("200", _decodedHeaders[HeaderNames.Status]);
             Assert.Equal("0", _decodedHeaders["content-length"]);
             Assert.Equal(_largeHeaderValue, _decodedHeaders["a"]);
             Assert.Equal(_largeHeaderValue, _decodedHeaders["b"]);
@@ -2459,7 +2485,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
 
         private Task WaitForAllStreamsAsync()
         {
-            return Task.WhenAll(_runningStreams.Values.Select(tcs => tcs.Task)).TimeoutAfter(TestConstants.DefaultTimeout);
+            return Task.WhenAll(_runningStreams.Values.Select(tcs => tcs.Task)).DefaultTimeout();
         }
 
         private Task SendAsync(ReadOnlySpan<byte> span)
@@ -2790,7 +2816,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
                 {
                     Assert.True(buffer.Length > 0);
 
-                    if (Http2FrameReader.ReadFrame(buffer, frame, out consumed, out examined))
+                    if (Http2FrameReader.ReadFrame(buffer, frame, 16_384, out consumed, out examined))
                     {
                         return frame;
                     }
@@ -2942,10 +2968,10 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
                 var data = new TheoryData<IEnumerable<KeyValuePair<string, string>>>();
                 var requestHeaders = new[]
                 {
-                    new KeyValuePair<string, string>(":method", "GET"),
-                    new KeyValuePair<string, string>(":path", "/"),
-                    new KeyValuePair<string, string>(":authority", "127.0.0.1"),
-                    new KeyValuePair<string, string>(":scheme", "http"),
+                    new KeyValuePair<string, string>(HeaderNames.Method, "GET"),
+                    new KeyValuePair<string, string>(HeaderNames.Path, "/"),
+                    new KeyValuePair<string, string>(HeaderNames.Authority, "127.0.0.1"),
+                    new KeyValuePair<string, string>(HeaderNames.Scheme, "http"),
                 };
 
                 foreach (var headerField in requestHeaders)
@@ -2965,9 +2991,9 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
                 var data = new TheoryData<IEnumerable<KeyValuePair<string, string>>>();
                 var requestHeaders = new[]
                 {
-                    new KeyValuePair<string, string>(":method", "GET"),
-                    new KeyValuePair<string, string>(":path", "/"),
-                    new KeyValuePair<string, string>(":scheme", "http"),
+                    new KeyValuePair<string, string>(HeaderNames.Method, "GET"),
+                    new KeyValuePair<string, string>(HeaderNames.Path, "/"),
+                    new KeyValuePair<string, string>(HeaderNames.Scheme, "http"),
                 };
 
                 foreach (var headerField in requestHeaders)
@@ -2985,12 +3011,12 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
             get
             {
                 var data = new TheoryData<IEnumerable<KeyValuePair<string, string>>>();
-                var methodHeader = new[] { new KeyValuePair<string, string>(":method", "CONNECT") };
+                var methodHeader = new[] { new KeyValuePair<string, string>(HeaderNames.Method, "CONNECT") };
                 var requestHeaders = new[]
                 {
-                    new KeyValuePair<string, string>(":path", "/"),
-                    new KeyValuePair<string, string>(":scheme", "http"),
-                    new KeyValuePair<string, string>(":authority", "127.0.0.1"),
+                    new KeyValuePair<string, string>(HeaderNames.Path, "/"),
+                    new KeyValuePair<string, string>(HeaderNames.Scheme, "http"),
+                    new KeyValuePair<string, string>(HeaderNames.Authority, "127.0.0.1"),
                 };
 
                 foreach (var headerField in requestHeaders)
@@ -3010,10 +3036,10 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
                 var data = new TheoryData<IEnumerable<KeyValuePair<string, string>>>();
                 var requestHeaders = new[]
                 {
-                    new KeyValuePair<string, string>(":method", "GET"),
-                    new KeyValuePair<string, string>(":path", "/"),
-                    new KeyValuePair<string, string>(":authority", "127.0.0.1"),
-                    new KeyValuePair<string, string>(":scheme", "http"),
+                    new KeyValuePair<string, string>(HeaderNames.Method, "GET"),
+                    new KeyValuePair<string, string>(HeaderNames.Path, "/"),
+                    new KeyValuePair<string, string>(HeaderNames.Authority, "127.0.0.1"),
+                    new KeyValuePair<string, string>(HeaderNames.Scheme, "http"),
                     new KeyValuePair<string, string>("content-length", "0")
                 };
 
