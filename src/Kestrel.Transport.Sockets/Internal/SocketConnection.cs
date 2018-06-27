@@ -17,7 +17,7 @@ using Microsoft.Extensions.Logging;
 
 namespace Microsoft.AspNetCore.Server.Kestrel.Transport.Sockets.Internal
 {
-    internal sealed class SocketConnection : TransportConnection, IDisposable
+    internal sealed class SocketConnection : TransportConnection
     {
         private static readonly int MinAllocBufferSize = KestrelMemoryPool.MinimumSegmentSize / 2;
         private static readonly bool IsWindows = RuntimeInformation.IsOSPlatform(OSPlatform.Windows);
@@ -31,7 +31,6 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Transport.Sockets.Internal
 
         private readonly object _shutdownLock = new object();
         private volatile bool _aborted;
-        private volatile ConnectionAbortedException _abortReason;
         private long _totalBytesWritten;
 
         internal SocketConnection(Socket socket, MemoryPool<byte> memoryPool, PipeScheduler scheduler, ISocketsTrace trace)
@@ -70,10 +69,12 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Transport.Sockets.Internal
         public override PipeScheduler OutputReaderScheduler => _scheduler;
         public override long TotalBytesWritten => Interlocked.Read(ref _totalBytesWritten);
 
-        public async Task StartAsync()
+        public async Task StartAsync(IConnectionDispatcher connectionDispatcher)
         {
             try
             {
+                connectionDispatcher.OnConnection(this);
+
                 // Spawn send and receive logic
                 var receiveTask = DoReceive();
                 var sendTask = DoSend();
@@ -92,19 +93,10 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Transport.Sockets.Internal
             }
         }
 
-        protected override void AbortCore(ConnectionAbortedException abortReason)
+        public override void Abort()
         {
-            _abortReason = abortReason;
-            Output.CancelPendingRead();
-
             // Try to gracefully close the socket to match libuv behavior.
             Shutdown();
-        }
-
-        // Only called after connection middleware is complete which means the ConnectionClosed token has fired.
-        public void Dispose()
-        {
-            _connectionClosedTokenSource.Dispose();
         }
 
         private async Task DoReceive()
@@ -115,20 +107,20 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Transport.Sockets.Internal
             {
                 await ProcessReceives();
             }
-            catch (SocketException ex) when (IsConnectionResetError(ex.SocketErrorCode))
+            catch (SocketException ex) when (ex.SocketErrorCode == SocketError.ConnectionReset)
             {
-                // A connection reset can be reported as SocketError.ConnectionAborted on Windows
-                if (!_aborted)
-                {
-                    error = new ConnectionResetException(ex.Message, ex);
-                    _trace.ConnectionReset(ConnectionId);
-                }
+                error = new ConnectionResetException(ex.Message, ex);
+                _trace.ConnectionReset(ConnectionId);
             }
-            catch (SocketException ex) when (IsConnectionAbortError(ex.SocketErrorCode))
+            catch (SocketException ex) when (ex.SocketErrorCode == SocketError.OperationAborted ||
+                                             ex.SocketErrorCode == SocketError.ConnectionAborted ||
+                                             ex.SocketErrorCode == SocketError.Interrupted ||
+                                             ex.SocketErrorCode == SocketError.InvalidArgument)
             {
                 if (!_aborted)
                 {
                     // Calling Dispose after ReceiveAsync can cause an "InvalidArgument" error on *nix.
+                    error = new ConnectionAbortedException();
                     _trace.ConnectionError(ConnectionId, error);
                 }
             }
@@ -136,6 +128,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Transport.Sockets.Internal
             {
                 if (!_aborted)
                 {
+                    error = new ConnectionAbortedException();
                     _trace.ConnectionError(ConnectionId, error);
                 }
             }
@@ -153,7 +146,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Transport.Sockets.Internal
             {
                 if (_aborted)
                 {
-                    error = error ?? _abortReason ?? new ConnectionAbortedException();
+                    error = error ?? new ConnectionAbortedException();
                 }
 
                 Input.Complete(error);
@@ -206,13 +199,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Transport.Sockets.Internal
             {
                 await ProcessSends();
             }
-            catch (SocketException ex) when (IsConnectionResetError(ex.SocketErrorCode))
-            {
-                // A connection reset can be reported as SocketError.ConnectionAborted on Windows
-                error = null;
-                _trace.ConnectionReset(ConnectionId);
-            }
-            catch (SocketException ex) when (IsConnectionAbortError(ex.SocketErrorCode))
+            catch (SocketException ex) when (ex.SocketErrorCode == SocketError.OperationAborted)
             {
                 error = null;
             }
@@ -223,12 +210,10 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Transport.Sockets.Internal
             catch (IOException ex)
             {
                 error = ex;
-                _trace.ConnectionError(ConnectionId, error);
             }
             catch (Exception ex)
             {
                 error = new IOException(ex.Message, ex);
-                _trace.ConnectionError(ConnectionId, error);
             }
             finally
             {
@@ -243,14 +228,14 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Transport.Sockets.Internal
         {
             while (true)
             {
+                // Wait for data to write from the pipe producer
                 var result = await Output.ReadAsync();
+                var buffer = result.Buffer;
 
                 if (result.IsCanceled)
                 {
                     break;
                 }
-
-                var buffer = result.Buffer;
 
                 var end = buffer.End;
                 var isCompleted = result.IsCompleted;
@@ -304,25 +289,12 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Transport.Sockets.Internal
             try
             {
                 _connectionClosedTokenSource.Cancel();
+                _connectionClosedTokenSource.Dispose();
             }
             catch (Exception ex)
             {
                 _trace.LogError(0, ex, $"Unexpected exception in {nameof(SocketConnection)}.{nameof(CancelConnectionClosedToken)}.");
             }
-        }
-
-        private static bool IsConnectionResetError(SocketError errorCode)
-        {
-            return errorCode == SocketError.ConnectionReset ||
-                   errorCode == SocketError.ConnectionAborted ||
-                   errorCode == SocketError.Shutdown;
-        }
-
-        private static bool IsConnectionAbortError(SocketError errorCode)
-        {
-            return errorCode == SocketError.OperationAborted ||
-                   errorCode == SocketError.Interrupted ||
-                   errorCode == SocketError.InvalidArgument;
         }
     }
 }

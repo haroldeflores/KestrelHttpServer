@@ -41,7 +41,17 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Transport.Libuv.Internal
 
             while (true)
             {
-                var result = await _pipe.ReadAsync();
+                ReadResult result;
+
+                try
+                {
+                    result = await _pipe.ReadAsync();
+                }
+                catch
+                {
+                    // Handled in LibuvConnection.Abort()
+                    return;
+                }
 
                 var buffer = result.Buffer;
                 var consumed = buffer.End;
@@ -89,8 +99,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Transport.Libuv.Internal
                             writeReq = null;
                         }
                     }
-
-                    if (result.IsCompleted)
+                    else if (result.IsCompleted)
                     {
                         break;
                     }
@@ -111,11 +120,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Transport.Libuv.Internal
             else
             {
                 // Log connection resets at a lower (Debug) level.
-                if (status == LibuvConstants.ECANCELED)
-                {
-                    // Connection was aborted.
-                }
-                else if (LibuvConstants.IsConnectionReset(status))
+                if (LibuvConstants.IsConnectionReset(status))
                 {
                     _log.ConnectionReset(_connectionId);
                 }

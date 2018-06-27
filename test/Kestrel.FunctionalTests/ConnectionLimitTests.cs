@@ -12,7 +12,6 @@ using Microsoft.AspNetCore.Server.Kestrel.Core.Internal;
 using Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Infrastructure;
 using Microsoft.AspNetCore.Server.Kestrel.Tests;
 using Microsoft.AspNetCore.Testing;
-using Microsoft.AspNetCore.Testing.xunit;
 using Microsoft.Extensions.Logging.Testing;
 using Xunit;
 
@@ -39,11 +38,11 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
             {
                 await connection.SendEmptyGetAsKeepAlive(); ;
                 await connection.Receive("HTTP/1.1 200 OK");
-                Assert.True(await lockedTcs.Task.DefaultTimeout());
+                Assert.True(await lockedTcs.Task.TimeoutAfter(TestConstants.DefaultTimeout));
                 requestTcs.TrySetResult(null);
             }
 
-            await releasedTcs.Task.DefaultTimeout();
+            await releasedTcs.Task.TimeoutAfter(TestConstants.DefaultTimeout);
         }
 
         [Fact]
@@ -87,7 +86,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
                     catch { }
 
                     // connection should close without sending any data
-                    await rejected.WaitForConnectionClose().DefaultTimeout();
+                    await rejected.WaitForConnectionClose().TimeoutAfter(TestConstants.DefaultTimeout);
                 }
             }
         }
@@ -127,7 +126,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
                         catch { }
 
                         // connection should close without sending any data
-                        await connection.WaitForConnectionClose().DefaultTimeout();
+                        await connection.WaitForConnectionClose().TimeoutAfter(TestConstants.DefaultTimeout);
                     }
                 }
 
@@ -135,8 +134,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
             }
         }
 
-        [Fact]
-        [OSSkipCondition(OperatingSystems.MacOSX, SkipReason = "https://github.com/aspnet/KestrelHttpServer/issues/2282")]
+        [Fact(Skip = "https://github.com/aspnet/KestrelHttpServer/issues/2282")]
         public async Task ConnectionCountingReturnsToZero()
         {
             const int count = 100;

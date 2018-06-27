@@ -1,16 +1,25 @@
-// Copyright (c) .NET Foundation. All rights reserved.
-// Licensed under the Apache License, Version 2.0. See License.txt in the project root for license information.
-
-using System;
+﻿using System;
+using System.Buffers;
 using System.Collections;
 using System.Collections.Generic;
-
+using System.IO.Pipelines;
+using System.Net;
+using System.Threading;
 using Microsoft.AspNetCore.Connections.Features;
 using Microsoft.AspNetCore.Http.Features;
 
 namespace Microsoft.AspNetCore.Server.Kestrel.Transport.Abstractions.Internal
 {
-    public partial class TransportConnection : IFeatureCollection
+    public partial class TransportConnection : IFeatureCollection,
+                                               IHttpConnectionFeature,
+                                               IConnectionIdFeature,
+                                               IConnectionTransportFeature,
+                                               IConnectionItemsFeature,
+                                               IMemoryPoolFeature,
+                                               IApplicationTransportFeature,
+                                               ITransportSchedulerFeature,
+                                               IConnectionLifetimeFeature,
+                                               IBytesWrittenFeature
     {
         private static readonly Type IHttpConnectionFeatureType = typeof(IHttpConnectionFeature);
         private static readonly Type IConnectionIdFeatureType = typeof(IConnectionIdFeature);
@@ -35,28 +44,6 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Transport.Abstractions.Internal
         private int _featureRevision;
 
         private List<KeyValuePair<Type, object>> MaybeExtra;
-
-        private void FastReset()
-        {
-            _currentIHttpConnectionFeature = this;
-            _currentIConnectionIdFeature = this;
-            _currentIConnectionTransportFeature = this;
-            _currentIConnectionItemsFeature = this;
-            _currentIMemoryPoolFeature = this;
-            _currentIApplicationTransportFeature = this;
-            _currentITransportSchedulerFeature = this;
-            _currentIConnectionLifetimeFeature = this;
-            _currentIBytesWrittenFeature = this;
-
-        }
-
-        // Internal for testing
-        internal void ResetFeatureCollection()
-        {
-            FastReset();
-            MaybeExtra?.Clear();
-            _featureRevision++;
-        }
 
         private object ExtraFeatureGet(Type key)
         {
@@ -97,55 +84,125 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Transport.Abstractions.Internal
 
         int IFeatureCollection.Revision => _featureRevision;
 
+        string IHttpConnectionFeature.ConnectionId
+        {
+            get => ConnectionId;
+            set => ConnectionId = value;
+        }
+
+        IPAddress IHttpConnectionFeature.RemoteIpAddress
+        {
+            get => RemoteAddress;
+            set => RemoteAddress = value;
+        }
+
+        IPAddress IHttpConnectionFeature.LocalIpAddress
+        {
+            get => LocalAddress;
+            set => LocalAddress = value;
+        }
+
+        int IHttpConnectionFeature.RemotePort
+        {
+            get => RemotePort;
+            set => RemotePort = value;
+        }
+
+        int IHttpConnectionFeature.LocalPort
+        {
+            get => LocalPort;
+            set => LocalPort = value;
+        }
+
+        MemoryPool<byte> IMemoryPoolFeature.MemoryPool => MemoryPool;
+
+        IDuplexPipe IConnectionTransportFeature.Transport
+        {
+            get => Transport;
+            set => Transport = value;
+        }
+
+        IDuplexPipe IApplicationTransportFeature.Application
+        {
+            get => Application;
+            set => Application = value;
+        }
+
+        IDictionary<object, object> IConnectionItemsFeature.Items
+        {
+            get => Items;
+            set => Items = value;
+        }
+
+        CancellationToken IConnectionLifetimeFeature.ConnectionClosed
+        {
+            get => ConnectionClosed;
+            set => ConnectionClosed = value;
+        }
+
+        void IConnectionLifetimeFeature.Abort() => Abort();
+
+        long IBytesWrittenFeature.TotalBytesWritten => TotalBytesWritten;
+
+        PipeScheduler ITransportSchedulerFeature.InputWriterScheduler => InputWriterScheduler;
+        PipeScheduler ITransportSchedulerFeature.OutputReaderScheduler => OutputReaderScheduler;
+
         object IFeatureCollection.this[Type key]
         {
             get
             {
-                object feature = null;
                 if (key == IHttpConnectionFeatureType)
                 {
-                    feature = _currentIHttpConnectionFeature;
-                }
-                else if (key == IConnectionIdFeatureType)
-                {
-                    feature = _currentIConnectionIdFeature;
-                }
-                else if (key == IConnectionTransportFeatureType)
-                {
-                    feature = _currentIConnectionTransportFeature;
-                }
-                else if (key == IConnectionItemsFeatureType)
-                {
-                    feature = _currentIConnectionItemsFeature;
-                }
-                else if (key == IMemoryPoolFeatureType)
-                {
-                    feature = _currentIMemoryPoolFeature;
-                }
-                else if (key == IApplicationTransportFeatureType)
-                {
-                    feature = _currentIApplicationTransportFeature;
-                }
-                else if (key == ITransportSchedulerFeatureType)
-                {
-                    feature = _currentITransportSchedulerFeature;
-                }
-                else if (key == IConnectionLifetimeFeatureType)
-                {
-                    feature = _currentIConnectionLifetimeFeature;
-                }
-                else if (key == IBytesWrittenFeatureType)
-                {
-                    feature = _currentIBytesWrittenFeature;
-                }
-                else if (MaybeExtra != null)
-                {
-                    feature = ExtraFeatureGet(key);
+                    return _currentIHttpConnectionFeature;
                 }
 
-                return feature;
+                if (key == IConnectionIdFeatureType)
+                {
+                    return _currentIConnectionIdFeature;
+                }
+
+                if (key == IConnectionTransportFeatureType)
+                {
+                    return _currentIConnectionTransportFeature;
+                }
+
+                if (key == IConnectionItemsFeatureType)
+                {
+                    return _currentIConnectionItemsFeature;
+                }
+
+                if (key == IMemoryPoolFeatureType)
+                {
+                    return _currentIMemoryPoolFeature;
+                }
+
+                if (key == IApplicationTransportFeatureType)
+                {
+                    return _currentIApplicationTransportFeature;
+                }
+
+                if (key == ITransportSchedulerFeatureType)
+                {
+                    return _currentITransportSchedulerFeature;
+                }
+
+                if (key == IConnectionLifetimeFeatureType)
+                {
+                    return _currentIConnectionLifetimeFeature;
+                }
+
+                if (key == IBytesWrittenFeatureType)
+                {
+                    return _currentIBytesWrittenFeature;
+                }
+
+                if (MaybeExtra != null)
+                {
+                    return ExtraFeatureGet(key);
+                }
+
+                return null;
             }
-
             set
             {
                 _featureRevision++;
@@ -195,95 +252,99 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Transport.Abstractions.Internal
 
         TFeature IFeatureCollection.Get<TFeature>()
         {
-            TFeature feature = default;
             if (typeof(TFeature) == typeof(IHttpConnectionFeature))
             {
-                feature = (TFeature)_currentIHttpConnectionFeature;
+                return (TFeature)_currentIHttpConnectionFeature;
             }
             else if (typeof(TFeature) == typeof(IConnectionIdFeature))
             {
-                feature = (TFeature)_currentIConnectionIdFeature;
+                return (TFeature)_currentIConnectionIdFeature;
             }
             else if (typeof(TFeature) == typeof(IConnectionTransportFeature))
             {
-                feature = (TFeature)_currentIConnectionTransportFeature;
+                return (TFeature)_currentIConnectionTransportFeature;
             }
             else if (typeof(TFeature) == typeof(IConnectionItemsFeature))
             {
-                feature = (TFeature)_currentIConnectionItemsFeature;
+                return (TFeature)_currentIConnectionItemsFeature;
             }
             else if (typeof(TFeature) == typeof(IMemoryPoolFeature))
             {
-                feature = (TFeature)_currentIMemoryPoolFeature;
+                return (TFeature)_currentIMemoryPoolFeature;
             }
             else if (typeof(TFeature) == typeof(IApplicationTransportFeature))
             {
-                feature = (TFeature)_currentIApplicationTransportFeature;
+                return (TFeature)_currentIApplicationTransportFeature;
             }
             else if (typeof(TFeature) == typeof(ITransportSchedulerFeature))
             {
-                feature = (TFeature)_currentITransportSchedulerFeature;
+                return (TFeature)_currentITransportSchedulerFeature;
             }
             else if (typeof(TFeature) == typeof(IConnectionLifetimeFeature))
             {
-                feature = (TFeature)_currentIConnectionLifetimeFeature;
+                return (TFeature)_currentIConnectionLifetimeFeature;
             }
             else if (typeof(TFeature) == typeof(IBytesWrittenFeature))
             {
-                feature = (TFeature)_currentIBytesWrittenFeature;
+                return (TFeature)_currentIBytesWrittenFeature;
             }
             else if (MaybeExtra != null)
             {
-                feature = (TFeature)(ExtraFeatureGet(typeof(TFeature)));
+                return (TFeature)ExtraFeatureGet(typeof(TFeature));
             }
 
-            return feature;
+            return default;
         }
 
-        void IFeatureCollection.Set<TFeature>(TFeature feature)
+        void IFeatureCollection.Set<TFeature>(TFeature instance)
         {
             _featureRevision++;
+
             if (typeof(TFeature) == typeof(IHttpConnectionFeature))
             {
-                _currentIHttpConnectionFeature = feature;
+                _currentIHttpConnectionFeature = instance;
             }
             else if (typeof(TFeature) == typeof(IConnectionIdFeature))
             {
-                _currentIConnectionIdFeature = feature;
+                _currentIConnectionIdFeature = instance;
             }
             else if (typeof(TFeature) == typeof(IConnectionTransportFeature))
             {
-                _currentIConnectionTransportFeature = feature;
+                _currentIConnectionTransportFeature = instance;
             }
             else if (typeof(TFeature) == typeof(IConnectionItemsFeature))
             {
-                _currentIConnectionItemsFeature = feature;
+                _currentIConnectionItemsFeature = instance;
             }
             else if (typeof(TFeature) == typeof(IMemoryPoolFeature))
             {
-                _currentIMemoryPoolFeature = feature;
+                _currentIMemoryPoolFeature = instance;
             }
             else if (typeof(TFeature) == typeof(IApplicationTransportFeature))
             {
-                _currentIApplicationTransportFeature = feature;
+                _currentIApplicationTransportFeature = instance;
             }
             else if (typeof(TFeature) == typeof(ITransportSchedulerFeature))
             {
-                _currentITransportSchedulerFeature = feature;
+                _currentITransportSchedulerFeature = instance;
             }
             else if (typeof(TFeature) == typeof(IConnectionLifetimeFeature))
             {
-                _currentIConnectionLifetimeFeature = feature;
+                _currentIConnectionLifetimeFeature = instance;
             }
             else if (typeof(TFeature) == typeof(IBytesWrittenFeature))
             {
-                _currentIBytesWrittenFeature = feature;
+                _currentIBytesWrittenFeature = instance;
             }
             else
             {
-                ExtraFeatureSet(typeof(TFeature), feature);
+                ExtraFeatureSet(typeof(TFeature), instance);
             }
         }
+
+        IEnumerator<KeyValuePair<Type, object>> IEnumerable<KeyValuePair<Type, object>>.GetEnumerator() => FastEnumerable().GetEnumerator();
+
+        IEnumerator IEnumerable.GetEnumerator() => FastEnumerable().GetEnumerator();
 
         private IEnumerable<KeyValuePair<Type, object>> FastEnumerable()
         {
@@ -291,34 +352,42 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Transport.Abstractions.Internal
             {
                 yield return new KeyValuePair<Type, object>(IHttpConnectionFeatureType, _currentIHttpConnectionFeature);
             }
+
             if (_currentIConnectionIdFeature != null)
             {
                 yield return new KeyValuePair<Type, object>(IConnectionIdFeatureType, _currentIConnectionIdFeature);
             }
+
             if (_currentIConnectionTransportFeature != null)
             {
                 yield return new KeyValuePair<Type, object>(IConnectionTransportFeatureType, _currentIConnectionTransportFeature);
             }
+
             if (_currentIConnectionItemsFeature != null)
             {
                 yield return new KeyValuePair<Type, object>(IConnectionItemsFeatureType, _currentIConnectionItemsFeature);
             }
+
             if (_currentIMemoryPoolFeature != null)
             {
                 yield return new KeyValuePair<Type, object>(IMemoryPoolFeatureType, _currentIMemoryPoolFeature);
             }
+
             if (_currentIApplicationTransportFeature != null)
             {
                 yield return new KeyValuePair<Type, object>(IApplicationTransportFeatureType, _currentIApplicationTransportFeature);
             }
+
             if (_currentITransportSchedulerFeature != null)
             {
                 yield return new KeyValuePair<Type, object>(ITransportSchedulerFeatureType, _currentITransportSchedulerFeature);
             }
+
             if (_currentIConnectionLifetimeFeature != null)
             {
                 yield return new KeyValuePair<Type, object>(IConnectionLifetimeFeatureType, _currentIConnectionLifetimeFeature);
             }
+
             if (_currentIBytesWrittenFeature != null)
             {
                 yield return new KeyValuePair<Type, object>(IBytesWrittenFeatureType, _currentIBytesWrittenFeature);
@@ -332,9 +401,5 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Transport.Abstractions.Internal
                 }
             }
         }
-
-        IEnumerator<KeyValuePair<Type, object>> IEnumerable<KeyValuePair<Type, object>>.GetEnumerator() => FastEnumerable().GetEnumerator();
-
-        IEnumerator IEnumerable.GetEnumerator() => FastEnumerable().GetEnumerator();
     }
 }

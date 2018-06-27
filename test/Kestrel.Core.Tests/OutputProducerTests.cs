@@ -5,7 +5,6 @@ using System;
 using System.Buffers;
 using System.IO.Pipelines;
 using System.Threading;
-using Microsoft.AspNetCore.Connections;
 using Microsoft.AspNetCore.Connections.Features;
 using Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http;
 using Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Infrastructure;
@@ -62,38 +61,39 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
         [Fact]
         public void AbortsTransportEvenAfterDispose()
         {
-            var mockConnectionContext = new Mock<ConnectionContext>();
+            var mockLifetimeFeature = new Mock<IConnectionLifetimeFeature>();
 
-            var outputProducer = CreateOutputProducer(connectionContext: mockConnectionContext.Object);
+            var outputProducer = CreateOutputProducer(lifetimeFeature: mockLifetimeFeature.Object);
 
             outputProducer.Dispose();
 
-            mockConnectionContext.Verify(f => f.Abort(It.IsAny<ConnectionAbortedException>()), Times.Never());
+            mockLifetimeFeature.Verify(f => f.Abort(), Times.Never());
 
             outputProducer.Abort(null);
 
-            mockConnectionContext.Verify(f => f.Abort(null), Times.Once());
+            mockLifetimeFeature.Verify(f => f.Abort(), Times.Once());
 
             outputProducer.Abort(null);
 
-            mockConnectionContext.Verify(f => f.Abort(null), Times.Once());
+            mockLifetimeFeature.Verify(f => f.Abort(), Times.Once());
         }
 
         private Http1OutputProducer CreateOutputProducer(
             PipeOptions pipeOptions = null,
-            ConnectionContext connectionContext = null)
+            IConnectionLifetimeFeature lifetimeFeature = null)
         {
             pipeOptions = pipeOptions ?? new PipeOptions();
-            connectionContext = connectionContext ?? Mock.Of<ConnectionContext>();
+            lifetimeFeature = lifetimeFeature ?? Mock.Of<IConnectionLifetimeFeature>();
 
             var pipe = new Pipe(pipeOptions);
             var serviceContext = new TestServiceContext();
             var socketOutput = new Http1OutputProducer(
+                pipe.Reader,
                 pipe.Writer,
                 "0",
-                connectionContext,
                 serviceContext.Log,
                 Mock.Of<ITimeoutControl>(),
+                lifetimeFeature,
                 Mock.Of<IBytesWrittenFeature>());
 
             return socketOutput;
