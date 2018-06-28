@@ -1779,20 +1779,6 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core
             => string.Format(CultureInfo.CurrentCulture, GetString("MultipleCertificateSources", "endpointName"), endpointName);
 
         /// <summary>
-        /// HTTP/2 support is experimental, see https://go.microsoft.com/fwlink/?linkid=866785 to enable it.
-        /// </summary>
-        internal static string Http2NotSupported
-        {
-            get => GetString("Http2NotSupported");
-        }
-
-        /// <summary>
-        /// HTTP/2 support is experimental, see https://go.microsoft.com/fwlink/?linkid=866785 to enable it.
-        /// </summary>
-        internal static string FormatHttp2NotSupported()
-            => GetString("Http2NotSupported");
-
-        /// <summary>
         /// Cannot write to the response body, the response has completed.
         /// </summary>
         internal static string WritingToResponseBodyAfterResponseCompleted
@@ -1875,6 +1861,48 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core
         /// </summary>
         internal static string FormatConnectionTimedOutByServer()
             => GetString("ConnectionTimedOutByServer");
+
+        /// <summary>
+        /// The received frame size of {size} exceeds the limit {limit}.
+        /// </summary>
+        internal static string Http2ErrorFrameOverLimit
+        {
+            get => GetString("Http2ErrorFrameOverLimit");
+        }
+
+        /// <summary>
+        /// The received frame size of {size} exceeds the limit {limit}.
+        /// </summary>
+        internal static string FormatHttp2ErrorFrameOverLimit(object size, object limit)
+            => string.Format(CultureInfo.CurrentCulture, GetString("Http2ErrorFrameOverLimit", "size", "limit"), size, limit);
+
+        /// <summary>
+        /// Tls 1.2 or later must be used for HTTP/2. {protocol} was negotiated.
+        /// </summary>
+        internal static string Http2ErrorMinTlsVersion
+        {
+            get => GetString("Http2ErrorMinTlsVersion");
+        }
+
+        /// <summary>
+        /// Tls 1.2 or later must be used for HTTP/2. {protocol} was negotiated.
+        /// </summary>
+        internal static string FormatHttp2ErrorMinTlsVersion(object protocol)
+            => string.Format(CultureInfo.CurrentCulture, GetString("Http2ErrorMinTlsVersion", "protocol"), protocol);
+
+        /// <summary>
+        /// Invalid HTTP/2 connection preface.
+        /// </summary>
+        internal static string Http2ErrorInvalidPreface
+        {
+            get => GetString("Http2ErrorInvalidPreface");
+        }
+
+        /// <summary>
+        /// Invalid HTTP/2 connection preface.
+        /// </summary>
+        internal static string FormatHttp2ErrorInvalidPreface()
+            => GetString("Http2ErrorInvalidPreface");
 
         private static string GetString(string name, params string[] formatterNames)
         {

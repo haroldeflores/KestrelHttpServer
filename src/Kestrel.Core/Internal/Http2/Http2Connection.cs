@@ -3,18 +3,21 @@
 
 using System;
 using System.Buffers;
-using System.Collections;
 using System.Collections.Concurrent;
 using System.IO.Pipelines;
+using System.Security.Authentication;
 using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.AspNetCore.Connections;
+using Microsoft.AspNetCore.Connections.Features;
 using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Http.Features;
-using Microsoft.AspNetCore.Connections;
 using Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http;
 using Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http2.HPack;
 using Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Infrastructure;
 using Microsoft.Extensions.Logging;
+using Microsoft.Net.Http.Headers;
 
 namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http2
 {
@@ -45,11 +48,11 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http2
         private static readonly PseudoHeaderFields _mandatoryRequestPseudoHeaderFields =
             PseudoHeaderFields.Method | PseudoHeaderFields.Path | PseudoHeaderFields.Scheme;
 
-        private static readonly byte[] _authorityBytes = Encoding.ASCII.GetBytes("authority");
-        private static readonly byte[] _methodBytes = Encoding.ASCII.GetBytes("method");
-        private static readonly byte[] _pathBytes = Encoding.ASCII.GetBytes("path");
-        private static readonly byte[] _schemeBytes = Encoding.ASCII.GetBytes("scheme");
-        private static readonly byte[] _statusBytes = Encoding.ASCII.GetBytes("status");
+        private static readonly byte[] _authorityBytes = Encoding.ASCII.GetBytes(HeaderNames.Authority);
+        private static readonly byte[] _methodBytes = Encoding.ASCII.GetBytes(HeaderNames.Method);
+        private static readonly byte[] _pathBytes = Encoding.ASCII.GetBytes(HeaderNames.Path);
+        private static readonly byte[] _schemeBytes = Encoding.ASCII.GetBytes(HeaderNames.Scheme);
+        private static readonly byte[] _statusBytes = Encoding.ASCII.GetBytes(HeaderNames.Status);
         private static readonly byte[] _connectionBytes = Encoding.ASCII.GetBytes("connection");
         private static readonly byte[] _teBytes = Encoding.ASCII.GetBytes("te");
         private static readonly byte[] _trailersBytes = Encoding.ASCII.GetBytes("trailers");
@@ -114,31 +117,11 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http2
 
             try
             {
-                while (!_stopping)
-                {
-                    var result = await Input.ReadAsync();
-                    var readableBuffer = result.Buffer;
-                    var consumed = readableBuffer.Start;
-                    var examined = readableBuffer.End;
+                ValidateTlsRequirements();
 
-                    try
-                    {
-                        if (!readableBuffer.IsEmpty)
-                        {
-                            if (ParsePreface(readableBuffer, out consumed, out examined))
-                            {
-                                break;
-                            }
-                        }
-                        else if (result.IsCompleted)
-                        {
-                            return;
-                        }
-                    }
-                    finally
-                    {
-                        Input.AdvanceTo(consumed, examined);
-                    }
+                if (!await TryReadPrefaceAsync())
+                {
+                    return;
                 }
 
                 if (!_stopping)
@@ -157,7 +140,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http2
                     {
                         if (!readableBuffer.IsEmpty)
                         {
-                            if (Http2FrameReader.ReadFrame(readableBuffer, _incomingFrame, out consumed, out examined))
+                            if (Http2FrameReader.ReadFrame(readableBuffer, _incomingFrame, _serverSettings.MaxFrameSize, out consumed, out examined))
                             {
                                 Log.LogTrace($"Connection id {ConnectionId} received {_incomingFrame.Type} frame with flags 0x{_incomingFrame.Flags:x} and length {_incomingFrame.Length} for stream ID {_incomingFrame.StreamId}");
                                 await ProcessFrameAsync<TContext>(application);
@@ -212,6 +195,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http2
                     }
 
                     await _frameWriter.WriteGoAwayAsync(_highestOpenedStreamId, errorCode);
+                    _frameWriter.Complete();
                 }
                 finally
                 {
@@ -219,6 +203,55 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http2
                     _frameWriter.Abort(ex: null);
                 }
             }
+        }
+
+        // https://tools.ietf.org/html/rfc7540#section-9.2
+        // Some of these could not be checked in advance. Fail before using the connection.
+        private void ValidateTlsRequirements()
+        {
+            var tlsFeature = ConnectionFeatures.Get<ITlsHandshakeFeature>();
+            if (tlsFeature == null)
+            {
+                // Not using TLS at all.
+                return;
+            }
+
+            if (tlsFeature.Protocol < SslProtocols.Tls12)
+            {
+                throw new Http2ConnectionErrorException(CoreStrings.FormatHttp2ErrorMinTlsVersion(tlsFeature.Protocol), Http2ErrorCode.INADEQUATE_SECURITY);
+            }
+        }
+
+        private async Task<bool> TryReadPrefaceAsync()
+        {
+            while (!_stopping)
+            {
+                var result = await Input.ReadAsync();
+                var readableBuffer = result.Buffer;
+                var consumed = readableBuffer.Start;
+                var examined = readableBuffer.End;
+
+                try
+                {
+                    if (!readableBuffer.IsEmpty)
+                    {
+                        if (ParsePreface(readableBuffer, out consumed, out examined))
+                        {
+                            return true;
+                        }
+                    }
+                    if (result.IsCompleted)
+                    {
+                        return false;
+                    }
+                }
+                finally
+                {
+                    Input.AdvanceTo(consumed, examined);
+                }
+            }
+
+            return false;
         }
 
         private bool ParsePreface(ReadOnlySequence<byte> readableBuffer, out SequencePosition consumed, out SequencePosition examined)
@@ -239,7 +272,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http2
             {
                 if (ClientPreface[i] != span[i])
                 {
-                    throw new Exception("Invalid HTTP/2 connection preface.");
+                    throw new Http2ConnectionErrorException(CoreStrings.Http2ErrorInvalidPreface, Http2ErrorCode.PROTOCOL_ERROR);
                 }
             }
 
@@ -671,7 +704,13 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http2
             }
 
             _streams[_incomingFrame.StreamId] = _currentHeadersStream;
-            _ = _currentHeadersStream.ProcessRequestsAsync(application);
+            // Must not allow app code to block the connection handling loop.
+            ThreadPool.UnsafeQueueUserWorkItem(state =>
+            {
+                var (app, currentStream) = (Tuple<IHttpApplication<TContext>, Http2Stream>)state;
+                _ = currentStream.ProcessRequestsAsync(app);
+            },
+            new Tuple<IHttpApplication<TContext>, Http2Stream>(application, _currentHeadersStream));
         }
 
         private void ResetRequestHeaderParsingState()
@@ -802,9 +841,6 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http2
             {
                 return false;
             }
-
-            // Skip ':'
-            name = name.Slice(1);
 
             if (name.SequenceEqual(_pathBytes))
             {
