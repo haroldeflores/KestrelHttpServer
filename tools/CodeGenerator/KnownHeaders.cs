@@ -9,18 +9,11 @@ using System.Text;
 
 namespace CodeGenerator
 {
-    // This project can output the Class library as a NuGet Package.
-    // To enable this option, right-click on the project and select the Properties menu item. In the Build tab select "Produce outputs on build".
     public class KnownHeaders
     {
         static string Each<T>(IEnumerable<T> values, Func<T, string> formatter)
         {
             return values.Any() ? values.Select(formatter).Aggregate((a, b) => a + b) : "";
-        }
-
-        static string If(bool condition, Func<string> formatter)
-        {
-            return condition ? formatter() : "";
         }
 
         static string AppendSwitch(IEnumerable<IGrouping<int, KnownHeader>> values, string className) =>
@@ -410,7 +403,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http
 
         protected override void SetValueFast(string key, in StringValues value)
         {{{(loop.ClassName == "HttpResponseHeaders" ? @"
-            ValidateHeaderCharacters(value);" : "")}
+            ValidateHeaderValueCharacters(value);" : "")}
             switch (key.Length)
             {{{Each(loop.HeadersByLength, byLength => $@"
                 case {byLength.Key}:
@@ -432,7 +425,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http
 
         protected override bool AddValueFast(string key, in StringValues value)
         {{{(loop.ClassName == "HttpResponseHeaders" ? @"
-            ValidateHeaderCharacters(value);" : "")}
+            ValidateHeaderValueCharacters(value);" : "")}
             switch (key.Length)
             {{{Each(loop.HeadersByLength, byLength => $@"
                 case {byLength.Key}:
@@ -458,7 +451,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http
                     break;")}
             }}
 {(loop.ClassName == "HttpResponseHeaders" ? @"
-            ValidateHeaderCharacters(key);" : "")}
+            ValidateHeaderNameCharacters(key);" : "")}
             Unknown.Add(key, value);
             // Return true, above will throw and exit for false
             return true;
@@ -548,7 +541,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http
             return true;
         }}
         {(loop.ClassName == "HttpResponseHeaders" ? $@"
-        internal void CopyToFast(ref BufferWriter<PipeWriter> output)
+        internal void CopyToFast(ref CountingBufferWriter<PipeWriter> output)
         {{
             var tempBits = _bits | (_contentLength.HasValue ? {1L << 63}L : 0);
             {Each(loop.Headers.Where(header => header.Identifier != "ContentLength").OrderBy(h => !h.PrimaryHeader), header => $@"

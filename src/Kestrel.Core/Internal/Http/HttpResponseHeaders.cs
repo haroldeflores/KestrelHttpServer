@@ -27,7 +27,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http
             return GetEnumerator();
         }
 
-        internal void CopyTo(ref BufferWriter<PipeWriter> buffer)
+        internal void CopyTo(ref CountingBufferWriter<PipeWriter> buffer)
         {
             CopyToFast(ref buffer);
             if (MaybeUnknown != null)
@@ -62,7 +62,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http
         [MethodImpl(MethodImplOptions.NoInlining)]
         private void SetValueUnknown(string key, in StringValues value)
         {
-            ValidateHeaderCharacters(key);
+            ValidateHeaderNameCharacters(key);
             Unknown[key] = value;
         }
 

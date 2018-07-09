@@ -1,4 +1,7 @@
-﻿using System.Buffers;
+﻿// Copyright (c) .NET Foundation. All rights reserved.
+// Licensed under the Apache License, Version 2.0. See License.txt in the project root for license information.
+
+using System.Buffers;
 using System.Collections.Generic;
 using System.IO.Pipelines;
 using System.Net;
@@ -8,21 +11,13 @@ using Microsoft.AspNetCore.Http.Features;
 
 namespace Microsoft.AspNetCore.Server.Kestrel.Transport.Abstractions.Internal
 {
-    public partial class TransportConnection : ConnectionContext
+    public abstract partial class TransportConnection : ConnectionContext
     {
         private IDictionary<object, object> _items;
 
         public TransportConnection()
         {
-            _currentIConnectionIdFeature = this;
-            _currentIConnectionTransportFeature = this;
-            _currentIHttpConnectionFeature = this;
-            _currentIConnectionItemsFeature = this;
-            _currentIApplicationTransportFeature = this;
-            _currentIMemoryPoolFeature = this;
-            _currentITransportSchedulerFeature = this;
-            _currentIConnectionLifetimeFeature = this;
-            _currentIBytesWrittenFeature = this;
+            FastReset();
         }
 
         public IPAddress RemoteAddress { get; set; }

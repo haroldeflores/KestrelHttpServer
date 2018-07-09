@@ -1,27 +1,26 @@
-// Copyright (c) .NET Foundation. All rights reserved.
+﻿// Copyright (c) .NET Foundation. All rights reserved.
 // Licensed under the Apache License, Version 2.0. See License.txt in the project root for license information.
 
+using System;
+using System.Buffers;
 using System.Runtime.CompilerServices;
 
-namespace System.Buffers
+namespace PlatformBenchmarks
 {
-    internal ref struct BufferWriter<T> where T : IBufferWriter<byte>
+    public ref struct BufferWriter<T> where T : IBufferWriter<byte>
     {
         private T _output;
         private Span<byte> _span;
         private int _buffered;
-        private long _bytesCommitted;
 
         public BufferWriter(T output)
         {
             _buffered = 0;
-            _bytesCommitted = 0;
             _output = output;
             _span = output.GetSpan();
         }
 
         public Span<byte> Span => _span;
-        public long BytesCommitted => _bytesCommitted;
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void Commit()
@@ -29,7 +28,6 @@ namespace System.Buffers
             var buffered = _buffered;
             if (buffered > 0)
             {
-                _bytesCommitted += buffered;
                 _buffered = 0;
                 _output.Advance(buffered);
             }
