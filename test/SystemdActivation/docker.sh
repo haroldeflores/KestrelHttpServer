@@ -3,11 +3,10 @@
 set -e
 
 scriptDir=$(dirname "${BASH_SOURCE[0]}")
-dotnetDir="$PWD/.build/.dotnet"
-PATH="$dotnetDir:$PATH"
-dotnet publish -f netcoreapp2.2 ./samples/SystemdTestApp/
-cp -R ./samples/SystemdTestApp/bin/Debug/netcoreapp2.2/publish/ $scriptDir
-cp -R $dotnetDir $scriptDir
+PATH="$PWD/.dotnet/:$PATH"
+dotnet publish -f netcoreapp2.0 ./samples/SystemdTestApp/
+cp -R ./samples/SystemdTestApp/bin/Debug/netcoreapp2.0/publish/ $scriptDir
+cp -R ./.dotnet/ $scriptDir
 
 image=$(docker build -qf $scriptDir/Dockerfile $scriptDir)
 container=$(docker run -Pd $image)
