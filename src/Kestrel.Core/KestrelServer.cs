@@ -27,9 +27,11 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core
 
         private bool _hasStarted;
         private int _stopping;
-        private readonly TaskCompletionSource<object> _stoppedTcs = new TaskCompletionSource<object>();
+        private readonly TaskCompletionSource<object> _stoppedTcs = new TaskCompletionSource<object>(TaskCreationOptions.RunContinuationsAsynchronously);
 
+#pragma warning disable PUB0001 // Pubternal type in public API
         public KestrelServer(IOptions<KestrelServerOptions> options, ITransportFactory transportFactory, ILoggerFactory loggerFactory)
+#pragma warning restore PUB0001
             : this(transportFactory, CreateServiceContext(options, loggerFactory))
         {
         }
