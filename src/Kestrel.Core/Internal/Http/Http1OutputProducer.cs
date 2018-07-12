@@ -4,10 +4,12 @@
 using System;
 using System.Buffers;
 using System.IO.Pipelines;
+using System.Runtime.CompilerServices;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Connections;
+using Microsoft.AspNetCore.Connections.Features;
 using Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Infrastructure;
 using Microsoft.AspNetCore.Server.Kestrel.Transport.Abstractions.Internal;
 
@@ -25,7 +27,6 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http
         private readonly ITimeoutControl _timeoutControl;
         private readonly IKestrelTrace _log;
         private readonly IBytesWrittenFeature _transportBytesWrittenFeature;
-        private readonly StreamSafePipeFlusher _flusher;
 
         // This locks access to to all of the below fields
         private readonly object _contextLock = new object();
@@ -36,6 +37,16 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http
         private long _totalBytesCommitted;
 
         private readonly PipeWriter _pipeWriter;
+
+        // https://github.com/dotnet/corefxlab/issues/1334
+        // Pipelines don't support multiple awaiters on flush
+        // this is temporary until it does
+        private TaskCompletionSource<object> _flushTcs;
+        private readonly object _flushLock = new object();
+        private Action _flushCompleted;
+
+        private ValueTask<FlushResult> _flushTask;
+
         public Http1OutputProducer(
             PipeWriter pipeWriter,
             string connectionId,
@@ -49,11 +60,11 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http
             _connectionContext = connectionContext;
             _timeoutControl = timeoutControl;
             _log = log;
+            _flushCompleted = OnFlushCompleted;
             _transportBytesWrittenFeature = transportBytesWrittenFeature;
-            _flusher = new StreamSafePipeFlusher(pipeWriter, timeoutControl);
         }
 
-        public Task WriteDataAsync(ReadOnlySpan<byte> buffer, CancellationToken cancellationToken = default)
+        public Task WriteDataAsync(ReadOnlySpan<byte> buffer, CancellationToken cancellationToken = default(CancellationToken))
         {
             if (cancellationToken.IsCancellationRequested)
             {
@@ -63,12 +74,12 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http
             return WriteAsync(buffer, cancellationToken);
         }
 
-        public Task WriteStreamSuffixAsync()
+        public Task WriteStreamSuffixAsync(CancellationToken cancellationToken)
         {
-            return WriteAsync(_endChunkedResponseBytes.Span);
+            return WriteAsync(_endChunkedResponseBytes.Span, cancellationToken);
         }
 
-        public Task FlushAsync(CancellationToken cancellationToken = default)
+        public Task FlushAsync(CancellationToken cancellationToken = default(CancellationToken))
         {
             return WriteAsync(Constants.EmptyData, cancellationToken);
         }
@@ -180,15 +191,17 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http
             }
         }
 
-        public Task Write100ContinueAsync()
+        public Task Write100ContinueAsync(CancellationToken cancellationToken)
         {
-            return WriteAsync(_continueBytes.Span);
+            return WriteAsync(_continueBytes.Span, default(CancellationToken));
         }
 
         private Task WriteAsync(
             ReadOnlySpan<byte> buffer,
-            CancellationToken cancellationToken = default)
+            CancellationToken cancellationToken)
         {
+            var writableBuffer = default(PipeWriter);
+            long bytesWritten = 0;
             lock (_contextLock)
             {
                 if (_completed)
@@ -196,7 +209,8 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http
                     return Task.CompletedTask;
                 }
 
-                var writer = new CountingBufferWriter<PipeWriter>(_pipeWriter);
+                writableBuffer = _pipeWriter;
+                var writer = new CountingBufferWriter<PipeWriter>(writableBuffer);
                 if (buffer.Length > 0)
                 {
                     writer.Write(buffer);
@@ -206,10 +220,74 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http
                 }
                 writer.Commit();
 
-                var bytesWritten = _unflushedBytes;
+                bytesWritten = _unflushedBytes;
                 _unflushedBytes = 0;
+            }
 
-                return _flusher.FlushAsync(bytesWritten, this, cancellationToken);
+            return FlushAsync(writableBuffer, bytesWritten, cancellationToken);
+        }
+
+        // Single caller, at end of method - so inline
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private Task FlushAsync(PipeWriter writableBuffer, long bytesWritten, CancellationToken cancellationToken)
+        {
+            var awaitable = writableBuffer.FlushAsync(cancellationToken);
+            if (awaitable.IsCompleted)
+            {
+                // The flush task can't fail today
+                return Task.CompletedTask;
+            }
+            return FlushAsyncAwaited(awaitable, bytesWritten, cancellationToken);
+        }
+
+        private async Task FlushAsyncAwaited(ValueTask<FlushResult> awaitable, long count, CancellationToken cancellationToken)
+        {
+            // https://github.com/dotnet/corefxlab/issues/1334
+            // Since the flush awaitable doesn't currently support multiple awaiters
+            // we need to use a task to track the callbacks.
+            // All awaiters get the same task
+            lock (_flushLock)
+            {
+                _flushTask = awaitable;
+                if (_flushTcs == null || _flushTcs.Task.IsCompleted)
+                {
+                    _flushTcs = new TaskCompletionSource<object>();
+
+                    _flushTask.GetAwaiter().OnCompleted(_flushCompleted);
+                }
+            }
+
+            _timeoutControl.StartTimingWrite(count);
+            try
+            {
+                await _flushTcs.Task;
+                cancellationToken.ThrowIfCancellationRequested();
+            }
+            catch (OperationCanceledException)
+            {
+                _completed = true;
+                throw;
+            }
+            finally
+            {
+                _timeoutControl.StopTimingWrite();
+            }
+        }
+
+        private void OnFlushCompleted()
+        {
+            try
+            {
+                _flushTask.GetAwaiter().GetResult();
+                _flushTcs.TrySetResult(null);
+            }
+            catch (Exception exception)
+            {
+                _flushTcs.TrySetResult(exception);
+            }
+            finally
+            {
+                _flushTask = default;
             }
         }
     }

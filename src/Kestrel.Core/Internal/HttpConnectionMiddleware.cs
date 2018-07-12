@@ -73,30 +73,22 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal
             }
 
             var connection = new HttpConnection(httpConnectionContext);
-            _serviceContext.ConnectionManager.AddConnection(httpConnectionId, connection);
 
-            try
-            {
-                var processingTask = connection.ProcessRequestsAsync(_application);
+            var processingTask = connection.StartRequestProcessing(_application);
 
-                connectionContext.Transport.Input.OnWriterCompleted(
-                    (_, state) => ((HttpConnection)state).OnInputOrOutputCompleted(),
-                    connection);
+            connectionContext.Transport.Input.OnWriterCompleted(
+                (_, state) => ((HttpConnection)state).OnInputOrOutputCompleted(),
+                connection);
 
-                connectionContext.Transport.Output.OnReaderCompleted(
-                    (_, state) => ((HttpConnection)state).OnInputOrOutputCompleted(),
-                    connection);
+            connectionContext.Transport.Output.OnReaderCompleted(
+                (_, state) => ((HttpConnection)state).OnInputOrOutputCompleted(),
+                connection);
 
-                await CancellationTokenAsTask(lifetimeFeature.ConnectionClosed);
+            await CancellationTokenAsTask(lifetimeFeature.ConnectionClosed);
 
-                connection.OnConnectionClosed();
+            connection.OnConnectionClosed();
 
-                await processingTask;
-            }
-            finally
-            {
-                _serviceContext.ConnectionManager.RemoveConnection(httpConnectionId);
-            }
+            await processingTask;
         }
 
         private static Task CancellationTokenAsTask(CancellationToken token)

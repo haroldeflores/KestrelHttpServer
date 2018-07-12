@@ -38,7 +38,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Transport.Libuv.Internal
         private readonly object _startSync = new object();
         private bool _stopImmediate = false;
         private bool _initCompleted = false;
-        private Exception _closeError;
+        private ExceptionDispatchInfo _closeError;
         private readonly ILibuvTrace _log;
 
         public LibuvThread(LibuvTransport transport)
@@ -61,7 +61,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Transport.Libuv.Internal
 #endif
             QueueCloseHandle = PostCloseHandle;
             QueueCloseAsyncHandle = EnqueueCloseHandle;
-            MemoryPool = transport.TransportOptions.MemoryPoolFactory();
+            MemoryPool = KestrelMemoryPool.Create();
             WriteReqPool = new WriteReqPool(this, _log);
         }
 
@@ -82,7 +82,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Transport.Libuv.Internal
         public List<WeakReference> Requests { get; } = new List<WeakReference>();
 #endif
 
-        public Exception FatalError => _closeError;
+        public ExceptionDispatchInfo FatalError { get { return _closeError; } }
 
         public Action<Action<IntPtr>, IntPtr> QueueCloseHandle { get; }
 
@@ -133,10 +133,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Transport.Libuv.Internal
                 }
             }
 
-            if (_closeError != null)
-            {
-                ExceptionDispatchInfo.Capture(_closeError).Throw();
-            }
+            _closeError?.Throw();
         }
 
 #if DEBUG && !INNER_LOOP
@@ -326,21 +323,14 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Transport.Libuv.Internal
             }
             catch (Exception ex)
             {
-                _closeError = ex;
+                _closeError = ExceptionDispatchInfo.Capture(ex);
                 // Request shutdown so we can rethrow this exception
                 // in Stop which should be observable.
                 _appLifetime.StopApplication();
             }
             finally
             {
-                try
-                {
-                    MemoryPool.Dispose();
-                }
-                catch (Exception ex)
-                {
-                    _closeError = _closeError == null ? ex : new AggregateException(_closeError, ex);
-                }
+                MemoryPool.Dispose();
                 WriteReqPool.Dispose();
                 _threadTcs.SetResult(null);
 

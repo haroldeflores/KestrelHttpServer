@@ -22,7 +22,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Transport.Sockets
     {
         private static readonly PipeScheduler[] ThreadPoolSchedulerArray = new PipeScheduler[] { PipeScheduler.ThreadPool };
 
-        private readonly MemoryPool<byte> _memoryPool;
+        private readonly MemoryPool<byte> _memoryPool = KestrelMemoryPool.Create();
         private readonly IEndPointInformation _endPointInformation;
         private readonly IConnectionDispatcher _dispatcher;
         private readonly IApplicationLifetime _appLifetime;
@@ -39,8 +39,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Transport.Sockets
             IConnectionDispatcher dispatcher,
             IApplicationLifetime applicationLifetime,
             int ioQueueCount,
-            ISocketsTrace trace,
-            MemoryPool<byte> memoryPool)
+            ISocketsTrace trace)
         {
             Debug.Assert(endPointInformation != null);
             Debug.Assert(endPointInformation.Type == ListenType.IPEndPoint);
@@ -52,7 +51,6 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Transport.Sockets
             _dispatcher = dispatcher;
             _appLifetime = applicationLifetime;
             _trace = trace;
-            _memoryPool = memoryPool;
 
             if (ioQueueCount > 0)
             {
@@ -157,10 +155,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Transport.Sockets
                             acceptSocket.NoDelay = _endPointInformation.NoDelay;
 
                             var connection = new SocketConnection(acceptSocket, _memoryPool, _schedulers[schedulerIndex], _trace);
-
-                            // REVIEW: This task should be tracked by the server for graceful shutdown
-                            // Today it's handled specifically for http but not for arbitrary middleware
-                            _ = HandleConnectionAsync(connection);
+                            HandleConnectionAsync(connection);
                         }
                         catch (SocketException) when (!_unbinding)
                         {
@@ -187,17 +182,12 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Transport.Sockets
             }
         }
 
-        private async Task HandleConnectionAsync(SocketConnection connection)
+        private void HandleConnectionAsync(SocketConnection connection)
         {
             try
             {
-                var middlewareTask = _dispatcher.OnConnection(connection);
-                var transportTask = connection.StartAsync();
-
-                await transportTask;
-                await middlewareTask;
-
-                connection.Dispose();
+                _dispatcher.OnConnection(connection);
+                _ = connection.StartAsync();
             }
             catch (Exception ex)
             {

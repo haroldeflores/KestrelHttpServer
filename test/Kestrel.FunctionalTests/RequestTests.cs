@@ -141,7 +141,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
             return TestRemoteIPAddress("127.0.0.1", "127.0.0.1", "127.0.0.1");
         }
 
-        [ConditionalFact]
+        [ConditionalFact(Skip="https://github.com/aspnet/KestrelHttpServer/issues/2406")]
         [IPv6SupportedCondition]
         public Task RemoteIPv6Address()
         {
@@ -1696,8 +1696,8 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
         [Fact]
         public async Task DoesNotEnforceRequestBodyMinimumDataRateOnUpgradedRequest()
         {
-            var appEvent = new TaskCompletionSource<object>();
-            var delayEvent = new TaskCompletionSource<object>();
+            var appEvent = new ManualResetEventSlim();
+            var delayEvent = new ManualResetEventSlim();
             var serviceContext = new TestServiceContext(LoggerFactory)
             {
                 SystemClock = new SystemClock()
@@ -1710,12 +1710,12 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
 
                 using (var stream = await context.Features.Get<IHttpUpgradeFeature>().UpgradeAsync())
                 {
-                    appEvent.SetResult(null);
+                    appEvent.Set();
 
                     // Read once to go through one set of TryPauseTimingReads()/TryResumeTimingReads() calls
                     await stream.ReadAsync(new byte[1], 0, 1);
 
-                    await delayEvent.Task.DefaultTimeout();
+                    delayEvent.Wait();
 
                     // Read again to check that the connection is still alive
                     await stream.ReadAsync(new byte[1], 0, 1);
@@ -1735,11 +1735,11 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
                         "",
                         "a");
 
-                    await appEvent.Task.DefaultTimeout();
+                    Assert.True(appEvent.Wait(TestConstants.DefaultTimeout));
 
                     await Task.Delay(TimeSpan.FromSeconds(5));
 
-                    delayEvent.SetResult(null);
+                    delayEvent.Set();
 
                     await connection.Send("b");
 

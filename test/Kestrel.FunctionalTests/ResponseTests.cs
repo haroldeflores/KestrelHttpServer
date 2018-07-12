@@ -1116,11 +1116,12 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
             var flushed = new SemaphoreSlim(0, 1);
             var serviceContext = new TestServiceContext(LoggerFactory) { ServerOptions = { AllowSynchronousIO = true } };
 
-            using (var server = new TestServer(async httpContext =>
+            using (var server = new TestServer(httpContext =>
             {
                 httpContext.Response.ContentLength = 12;
                 httpContext.Response.Body.Write(Encoding.ASCII.GetBytes("hello, world"), 0, 12);
-                await flushed.WaitAsync();
+                flushed.Wait();
+                return Task.CompletedTask;
             }, serviceContext))
             {
                 using (var connection = server.CreateConnection())
@@ -1151,7 +1152,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
             {
                 httpContext.Response.ContentLength = 12;
                 await httpContext.Response.WriteAsync("");
-                await flushed.WaitAsync();
+                flushed.Wait();
                 await httpContext.Response.WriteAsync("hello, world");
             }, new TestServiceContext(LoggerFactory)))
             {
@@ -1179,23 +1180,23 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
         [Fact]
         public async Task WriteAfterConnectionCloseNoops()
         {
-            var connectionClosed = new TaskCompletionSource<object>(TaskCreationOptions.RunContinuationsAsynchronously);
-            var requestStarted = new TaskCompletionSource<object>(TaskCreationOptions.RunContinuationsAsynchronously);
-            var appCompleted = new TaskCompletionSource<object>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var connectionClosed = new ManualResetEventSlim();
+            var requestStarted = new ManualResetEventSlim();
+            var tcs = new TaskCompletionSource<object>(TaskCreationOptions.RunContinuationsAsynchronously);
 
             using (var server = new TestServer(async httpContext =>
             {
                 try
                 {
-                    requestStarted.SetResult(null);
-                    await connectionClosed.Task.DefaultTimeout();
+                    requestStarted.Set();
+                    connectionClosed.Wait();
                     httpContext.Response.ContentLength = 12;
                     await httpContext.Response.WriteAsync("hello, world");
-                    appCompleted.TrySetResult(null);
+                    tcs.TrySetResult(null);
                 }
                 catch (Exception ex)
                 {
-                    appCompleted.TrySetException(ex);
+                    tcs.TrySetException(ex);
                 }
             }, new TestServiceContext(LoggerFactory)))
             {
@@ -1207,14 +1208,14 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
                         "",
                         "");
 
-                    await requestStarted.Task.DefaultTimeout();
+                    requestStarted.Wait();
                     connection.Shutdown(SocketShutdown.Send);
                     await connection.WaitForConnectionClose().DefaultTimeout();
                 }
 
-                connectionClosed.SetResult(null);
+                connectionClosed.Set();
 
-                await appCompleted.Task.DefaultTimeout();
+                await tcs.Task.DefaultTimeout();
             }
         }
 
@@ -2279,19 +2280,19 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
             var largeString = new string('a', maxBytesPreCompleted + 1);
 
             var writeTcs = new TaskCompletionSource<object>(TaskCreationOptions.RunContinuationsAsynchronously);
-            var requestAbortedWh = new TaskCompletionSource<object>(TaskCreationOptions.RunContinuationsAsynchronously);
-            var requestStartWh = new TaskCompletionSource<object>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var requestAbortedWh = new ManualResetEventSlim();
+            var requestStartWh = new ManualResetEventSlim();
 
             using (var server = new TestServer(async httpContext =>
             {
-                requestStartWh.SetResult(null);
+                requestStartWh.Set();
 
                 var response = httpContext.Response;
                 var request = httpContext.Request;
                 var lifetime = httpContext.Features.Get<IHttpRequestLifetimeFeature>();
 
-                lifetime.RequestAborted.Register(() => requestAbortedWh.SetResult(null));
-                await requestAbortedWh.Task.DefaultTimeout();
+                lifetime.RequestAborted.Register(() => requestAbortedWh.Set());
+                Assert.True(requestAbortedWh.Wait(TestConstants.DefaultTimeout));
 
                 try
                 {
@@ -2315,15 +2316,15 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
                         "",
                         "");
 
-                    await requestStartWh.Task.DefaultTimeout();
+                    Assert.True(requestStartWh.Wait(TestConstants.DefaultTimeout));
                 }
 
                 // Write failed - can throw TaskCanceledException or OperationCanceledException,
-                // depending on how far the canceled write goes.
+                // dependending on how far the canceled write goes.
                 await Assert.ThrowsAnyAsync<OperationCanceledException>(async () => await writeTcs.Task).DefaultTimeout();
 
                 // RequestAborted tripped
-                await requestAbortedWh.Task.DefaultTimeout();
+                Assert.True(requestAbortedWh.Wait(TestConstants.DefaultTimeout));
             }
         }
 
@@ -2332,7 +2333,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.FunctionalTests
         public async Task WritingToConnectionAfterUnobservedCloseTriggersRequestAbortedToken(ListenOptions listenOptions)
         {
             const int connectionPausedEventId = 4;
-            const int maxRequestBufferSize = 4096;
+            const int maxRequestBufferSize = 2048;
 
             var requestAborted = false;
             var readCallbackUnwired = new TaskCompletionSource<object>(TaskCreationOptions.RunContinuationsAsynchronously);

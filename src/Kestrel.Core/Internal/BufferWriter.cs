@@ -1,13 +1,12 @@
-﻿// Copyright (c) .NET Foundation. All rights reserved.
-// Licensed under the Apache License, Version 2.0. See License.txt in the project root for license information.
+// Licensed to the .NET Foundation under one or more agreements.
+// The .NET Foundation licenses this file to you under the MIT license.
+// See the LICENSE file in the project root for more information.
 
-using System;
-using System.Buffers;
 using System.Runtime.CompilerServices;
 
-namespace PlatformBenchmarks
+namespace System.Buffers
 {
-    public ref struct BufferWriter<T> where T : IBufferWriter<byte>
+    internal ref struct BufferWriter<T> where T: IBufferWriter<byte>
     {
         private T _output;
         private Span<byte> _span;

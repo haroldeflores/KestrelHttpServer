@@ -14,7 +14,6 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http2
         public const uint DefaultInitialWindowSize = 65535;
         public const uint DefaultMaxFrameSize = 16384;
         public const uint DefaultMaxHeaderListSize = uint.MaxValue;
-        public const uint MaxWindowSize = int.MaxValue;
 
         public uint HeaderTableSize { get; set; } = DefaultHeaderTableSize;
 
@@ -60,11 +59,11 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http2
                         MaxConcurrentStreams = value;
                         break;
                     case Http2SettingsParameter.SETTINGS_INITIAL_WINDOW_SIZE:
-                        if (value > MaxWindowSize)
+                        if (value > int.MaxValue)
                         {
                             throw new Http2SettingsParameterOutOfRangeException(Http2SettingsParameter.SETTINGS_INITIAL_WINDOW_SIZE,
                                 lowerBound: 0,
-                                upperBound: MaxWindowSize);
+                                upperBound: int.MaxValue);
                         }
 
                         InitialWindowSize = value;
