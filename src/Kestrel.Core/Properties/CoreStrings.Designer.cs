@@ -2059,34 +2059,6 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core
             => string.Format(CultureInfo.CurrentCulture, GetString("Http2StreamErrorSchemeMismatch", "requestScheme", "transportScheme"), requestScheme, transportScheme);
 
         /// <summary>
-        /// Less data received than specified in the Content-Length header.
-        /// </summary>
-        internal static string Http2StreamErrorLessDataThanLength
-        {
-            get => GetString("Http2StreamErrorLessDataThanLength");
-        }
-
-        /// <summary>
-        /// Less data received than specified in the Content-Length header.
-        /// </summary>
-        internal static string FormatHttp2StreamErrorLessDataThanLength()
-            => GetString("Http2StreamErrorLessDataThanLength");
-
-        /// <summary>
-        /// More data received than specified in the Content-Length header.
-        /// </summary>
-        internal static string Http2StreamErrorMoreDataThanLength
-        {
-            get => GetString("Http2StreamErrorMoreDataThanLength");
-        }
-
-        /// <summary>
-        /// More data received than specified in the Content-Length header.
-        /// </summary>
-        internal static string FormatHttp2StreamErrorMoreDataThanLength()
-            => GetString("Http2StreamErrorMoreDataThanLength");
-
-        /// <summary>
         /// An error occured after the response headers were sent, a reset is being sent.
         /// </summary>
         internal static string Http2StreamErrorAfterHeaders

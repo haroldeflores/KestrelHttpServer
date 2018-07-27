@@ -21,7 +21,6 @@ using Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http2.HPack;
 using Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Infrastructure;
 using Microsoft.AspNetCore.Server.Kestrel.Transport.Abstractions.Internal;
 using Microsoft.AspNetCore.Testing;
-using Microsoft.Extensions.Logging;
 using Microsoft.Net.Http.Headers;
 using Moq;
 using Xunit;
@@ -2219,18 +2218,6 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
         }
 
         [Fact]
-        public async Task SETTINGS_ACK_Received_DoesNotSend_ACK()
-        {
-            await InitializeConnectionAsync(_noopApplication);
-
-            var frame = new Http2Frame();
-            frame.PrepareSettings(Http2SettingsFrameFlags.ACK);
-            await SendAsync(frame.Raw);
-
-            await StopConnectionAsync(expectedLastStreamId: 0, ignoreNonGoAwayFrames: false);
-        }
-
-        [Fact]
         public async Task SETTINGS_Received_StreamIdNotZero_ConnectionError()
         {
             await InitializeConnectionAsync(_noopApplication);
@@ -2328,11 +2315,6 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
 
             _clientSettings.InitialWindowSize += 1;
             await SendSettingsAsync();
-
-            await ExpectAsync(Http2FrameType.SETTINGS,
-                withLength: 0,
-                withFlags: (byte)Http2SettingsFrameFlags.ACK,
-                withStreamId: 0);
 
             await WaitForConnectionErrorAsync<Http2ConnectionErrorException>(
                 ignoreNonGoAwayFrames: false,
@@ -3424,36 +3406,6 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
             await StartStreamAsync(3, _browserRequestHeaders, endStream: false);
 
             await WaitForConnectionStopAsync(expectedLastStreamId: 1, ignoreNonGoAwayFrames: false);
-        }
-
-        [Fact]
-        public void IOExceptionDuringFrameProcessingLoggedAsInfo()
-        {
-            var ioException = new IOException();
-            _pair.Application.Output.Complete(ioException);
-
-            Assert.Equal(TaskStatus.RanToCompletion, _connection.ProcessRequestsAsync(new DummyApplication(_noopApplication)).Status);
-
-            var logMessage = _logger.Messages.Single();
-
-            Assert.Equal(LogLevel.Information, logMessage.LogLevel);
-            Assert.Equal("Connection id \"(null)\" request processing ended abnormally.", logMessage.Message);
-            Assert.Same(ioException, logMessage.Exception);
-        }
-
-        [Fact]
-        public void UnexpectedExceptionDuringFrameProcessingLoggedAWarning()
-        {
-            var exception = new Exception();
-            _pair.Application.Output.Complete(exception);
-
-            Assert.Equal(TaskStatus.RanToCompletion, _connection.ProcessRequestsAsync(new DummyApplication(_noopApplication)).Status);
-
-            var logMessage = _logger.Messages.Single();
-
-            Assert.Equal(LogLevel.Warning, logMessage.LogLevel);
-            Assert.Equal(CoreStrings.RequestProcessingEndError, logMessage.Message);
-            Assert.Same(exception, logMessage.Exception);
         }
 
         private async Task InitializeConnectionAsync(RequestDelegate application)
