@@ -24,8 +24,7 @@ namespace Http2SampleApp
                     factory.SetMinimumLevel(LogLevel.Trace);
                     factory.AddConsole();
                 })
-                .UseKestrel()
-                .ConfigureKestrel((context, options) =>
+                .UseKestrel((context, options) =>
                 {
                     var basePort = context.Configuration.GetValue<int?>("BASE_PORT") ?? 5000;
 
