@@ -11,20 +11,22 @@ using System.Threading.Tasks;
 
 namespace Microsoft.AspNetCore.Server.Kestrel.Transport.Sockets.Internal
 {
-    public class SocketAwaitableEventArgs : SocketAsyncEventArgs, ICriticalNotifyCompletion
+    public class SocketAwaitable : ICriticalNotifyCompletion
     {
         private static readonly Action _callbackCompleted = () => { };
 
         private readonly PipeScheduler _ioScheduler;
 
         private Action _callback;
+        private int _bytesTransferred;
+        private SocketError _error;
 
-        public SocketAwaitableEventArgs(PipeScheduler ioScheduler)
+        public SocketAwaitable(PipeScheduler ioScheduler)
         {
             _ioScheduler = ioScheduler;
         }
 
-        public SocketAwaitableEventArgs GetAwaiter() => this;
+        public SocketAwaitable GetAwaiter() => this;
         public bool IsCompleted => ReferenceEquals(_callback, _callbackCompleted);
 
         public int GetResult()
@@ -33,17 +35,12 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Transport.Sockets.Internal
 
             _callback = null;
 
-            if (SocketError != SocketError.Success)
+            if (_error != SocketError.Success)
             {
-                ThrowSocketException(SocketError);
+                throw new SocketException((int)_error);
             }
 
-            return BytesTransferred;
-
-            void ThrowSocketException(SocketError e)
-            {
-                throw new SocketException((int)e);
-            }
+            return _bytesTransferred;
         }
 
         public void OnCompleted(Action continuation)
@@ -60,13 +57,10 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Transport.Sockets.Internal
             OnCompleted(continuation);
         }
 
-        public void Complete()
+        public void Complete(int bytesTransferred, SocketError socketError)
         {
-            OnCompleted(this);
-        }
-
-        protected override void OnCompleted(SocketAsyncEventArgs _)
-        {
+            _error = socketError;
+            _bytesTransferred = bytesTransferred;
             var continuation = Interlocked.Exchange(ref _callback, _callbackCompleted);
 
             if (continuation != null)

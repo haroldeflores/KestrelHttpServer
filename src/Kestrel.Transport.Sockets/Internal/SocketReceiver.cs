@@ -7,29 +7,42 @@ using System.Net.Sockets;
 
 namespace Microsoft.AspNetCore.Server.Kestrel.Transport.Sockets.Internal
 {
-    public sealed class SocketReceiver : SocketSenderReceiverBase
+    public class SocketReceiver : IDisposable
     {
-        public SocketReceiver(Socket socket, PipeScheduler scheduler) : base(socket, scheduler)
+        private readonly Socket _socket;
+        private readonly SocketAsyncEventArgs _eventArgs = new SocketAsyncEventArgs();
+        private readonly SocketAwaitable _awaitable;
+
+        public SocketReceiver(Socket socket, PipeScheduler scheduler)
         {
+            _socket = socket;
+            _awaitable = new SocketAwaitable(scheduler);
+            _eventArgs.UserToken = _awaitable;
+            _eventArgs.Completed += (_, e) => ((SocketAwaitable)e.UserToken).Complete(e.BytesTransferred, e.SocketError);
         }
 
-        public SocketAwaitableEventArgs ReceiveAsync(Memory<byte> buffer)
+        public SocketAwaitable ReceiveAsync(Memory<byte> buffer)
         {
 #if NETCOREAPP2_1
-            _awaitableEventArgs.SetBuffer(buffer);
+            _eventArgs.SetBuffer(buffer);
 #elif NETSTANDARD2_0
             var segment = buffer.GetArray();
 
-            _awaitableEventArgs.SetBuffer(segment.Array, segment.Offset, segment.Count);
+            _eventArgs.SetBuffer(segment.Array, segment.Offset, segment.Count);
 #else
 #error TFMs need to be updated
 #endif
-            if (!_socket.ReceiveAsync(_awaitableEventArgs))
+            if (!_socket.ReceiveAsync(_eventArgs))
             {
-                _awaitableEventArgs.Complete();
+                _awaitable.Complete(_eventArgs.BytesTransferred, _eventArgs.SocketError);
             }
 
-            return _awaitableEventArgs;
+            return _awaitable;
+        }
+
+        public void Dispose()
+        {
+            _eventArgs.Dispose();
         }
     }
 }
