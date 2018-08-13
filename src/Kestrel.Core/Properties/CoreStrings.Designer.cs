@@ -2059,20 +2059,6 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core
             => string.Format(CultureInfo.CurrentCulture, GetString("Http2StreamErrorSchemeMismatch", "requestScheme", "transportScheme"), requestScheme, transportScheme);
 
         /// <summary>
-        /// An error occured after the response headers were sent, a reset is being sent.
-        /// </summary>
-        internal static string Http2StreamErrorAfterHeaders
-        {
-            get => GetString("Http2StreamErrorAfterHeaders");
-        }
-
-        /// <summary>
-        /// An error occured after the response headers were sent, a reset is being sent.
-        /// </summary>
-        internal static string FormatHttp2StreamErrorAfterHeaders()
-            => GetString("Http2StreamErrorAfterHeaders");
-
-        /// <summary>
         /// Less data received than specified in the Content-Length header.
         /// </summary>
         internal static string Http2StreamErrorLessDataThanLength
@@ -2099,6 +2085,20 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core
         /// </summary>
         internal static string FormatHttp2StreamErrorMoreDataThanLength()
             => GetString("Http2StreamErrorMoreDataThanLength");
+
+        /// <summary>
+        /// An error occured after the response headers were sent, a reset is being sent.
+        /// </summary>
+        internal static string Http2StreamErrorAfterHeaders
+        {
+            get => GetString("Http2StreamErrorAfterHeaders");
+        }
+
+        /// <summary>
+        /// An error occured after the response headers were sent, a reset is being sent.
+        /// </summary>
+        internal static string FormatHttp2StreamErrorAfterHeaders()
+            => GetString("Http2StreamErrorAfterHeaders");
 
         private static string GetString(string name, params string[] formatterNames)
         {
