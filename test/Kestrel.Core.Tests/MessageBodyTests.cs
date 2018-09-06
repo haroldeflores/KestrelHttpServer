@@ -405,7 +405,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
         public async Task CopyToAsyncDoesNotCopyBlocks()
         {
             var writeCount = 0;
-            var writeTcs = new TaskCompletionSource<(byte[], int, int)>();
+            var writeTcs = new TaskCompletionSource<(byte[], int, int)>(TaskCreationOptions.RunContinuationsAsynchronously);
             var mockDestination = new Mock<Stream>() { CallBase = true };
 
             mockDestination
@@ -422,12 +422,10 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
                 var options = new PipeOptions(pool: memoryPool, readerScheduler: PipeScheduler.Inline, writerScheduler: PipeScheduler.Inline, useSynchronizationContext: false);
                 var pair = DuplexPipe.CreateConnectionPair(options, options);
                 var transport = pair.Transport;
-                var application = pair.Application;
                 var http1ConnectionContext = new Http1ConnectionContext
                 {
                     ServiceContext = new TestServiceContext(),
                     ConnectionFeatures = new FeatureCollection(),
-                    Application = application,
                     Transport = transport,
                     MemoryPool = memoryPool,
                     TimeoutControl = Mock.Of<ITimeoutControl>()
@@ -454,7 +452,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
                 Assert.Equal((segment.Array, segment.Offset, bytes.Length), await writeTcs.Task);
 
                 // Verify the again when GetMemory returns the tail space of the same block.
-                writeTcs = new TaskCompletionSource<(byte[], int, int)>();
+                writeTcs = new TaskCompletionSource<(byte[], int, int)>(TaskCreationOptions.RunContinuationsAsynchronously);
                 bytes = Encoding.ASCII.GetBytes("World!");
                 buffer = http1Connection.RequestBodyPipe.Writer.GetMemory(2048);
                 Assert.True(MemoryMarshal.TryGetArray(buffer, out segment));

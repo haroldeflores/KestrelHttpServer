@@ -14,7 +14,6 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal
     public class HttpConnectionContext
     {
         public string ConnectionId { get; set; }
-        public long HttpConnectionId { get; set; }
         public HttpProtocols Protocols { get; set; }
         public ConnectionContext ConnectionContext { get; set; }
         public ServiceContext ServiceContext { get; set; }
@@ -24,6 +23,5 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal
         public IPEndPoint LocalEndPoint { get; set; }
         public IPEndPoint RemoteEndPoint { get; set; }
         public IDuplexPipe Transport { get; set; }
-        public IDuplexPipe Application { get; set; }
     }
 }
