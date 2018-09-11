@@ -4,13 +4,6 @@
 
 namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http2
 {
-    /* https://tools.ietf.org/html/rfc7540#section-6.7
-        +---------------------------------------------------------------+
-        |                                                               |
-        |                      Opaque Data (64)                         |
-        |                                                               |
-        +---------------------------------------------------------------+
-    */
     public partial class Http2Frame
     {
         public Http2PingFrameFlags PingFlags
@@ -19,11 +12,9 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http2
             set => Flags = (byte)value;
         }
 
-        public bool PingAck => (PingFlags & Http2PingFrameFlags.ACK) == Http2PingFrameFlags.ACK;
-
         public void PreparePing(Http2PingFrameFlags flags)
         {
-            PayloadLength = 8;
+            Length = 8;
             Type = Http2FrameType.PING;
             PingFlags = flags;
             StreamId = 0;

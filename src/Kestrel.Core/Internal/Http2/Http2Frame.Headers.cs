@@ -5,19 +5,6 @@ using System;
 
 namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http2
 {
-    /* https://tools.ietf.org/html/rfc7540#section-6.2
-        +---------------+
-        |Pad Length? (8)|
-        +-+-------------+-----------------------------------------------+
-        |E|                 Stream Dependency? (31)                     |
-        +-+-------------+-----------------------------------------------+
-        |  Weight? (8)  |
-        +-+-------------+-----------------------------------------------+
-        |                   Header Block Fragment (*)                 ...
-        +---------------------------------------------------------------+
-        |                           Padding (*)                       ...
-        +---------------------------------------------------------------+
-    */
     public partial class Http2Frame
     {
         public Http2HeadersFrameFlags HeadersFlags
@@ -26,45 +13,57 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http2
             set => Flags = (byte)value;
         }
 
-        public bool HeadersEndHeaders => (HeadersFlags & Http2HeadersFrameFlags.END_HEADERS) == Http2HeadersFrameFlags.END_HEADERS;
-
-        public bool HeadersEndStream => (HeadersFlags & Http2HeadersFrameFlags.END_STREAM) == Http2HeadersFrameFlags.END_STREAM;
-
         public bool HeadersHasPadding => (HeadersFlags & Http2HeadersFrameFlags.PADDED) == Http2HeadersFrameFlags.PADDED;
-
-        public bool HeadersHasPriority => (HeadersFlags & Http2HeadersFrameFlags.PRIORITY) == Http2HeadersFrameFlags.PRIORITY;
 
         public byte HeadersPadLength
         {
-            get => HeadersHasPadding ? Payload[0] : (byte)0;
-            set => Payload[0] = value;
+            get => HeadersHasPadding ? _data[HeaderLength] : (byte)0;
+            set => _data[HeaderLength] = value;
         }
 
-        private int HeadersStreamDependencyOffset => HeadersHasPadding ? 1 : 0;
+        public bool HeadersHasPriority => (HeadersFlags & Http2HeadersFrameFlags.PRIORITY) == Http2HeadersFrameFlags.PRIORITY;
+
+        public byte HeadersPriority
+        {
+            get => _data[HeadersPriorityOffset];
+            set => _data[HeadersPriorityOffset] = value;
+        }
+
+        private int HeadersPriorityOffset => PayloadOffset + (HeadersHasPadding ? 1 : 0) + 4;
 
         public int HeadersStreamDependency
         {
-            get => (int)Bitshifter.ReadUInt31BigEndian(Payload.Slice(HeadersStreamDependencyOffset));
-            set => Bitshifter.WriteUInt31BigEndian(Payload.Slice(HeadersStreamDependencyOffset), (uint)value);
+            get
+            {
+                var offset = HeadersStreamDependencyOffset;
+
+                return (int)((uint)((_data[offset] << 24)
+                    | (_data[offset + 1] << 16)
+                    | (_data[offset + 2] << 8)
+                    | _data[offset + 3]) & 0x7fffffff);
+            }
+            set
+            {
+                var offset = HeadersStreamDependencyOffset;
+
+                _data[offset] = (byte)((value & 0xff000000) >> 24);
+                _data[offset + 1] = (byte)((value & 0x00ff0000) >> 16);
+                _data[offset + 2] = (byte)((value & 0x0000ff00) >> 8);
+                _data[offset + 3] = (byte)(value & 0x000000ff);
+            }
         }
 
-        private int HeadersPriorityWeightOffset => HeadersStreamDependencyOffset + 4;
+        private int HeadersStreamDependencyOffset => PayloadOffset + (HeadersHasPadding ? 1 : 0);
 
-        public byte HeadersPriorityWeight
-        {
-            get => Payload[HeadersPriorityWeightOffset];
-            set => Payload[HeadersPriorityWeightOffset] = value;
-        }
+        public Span<byte> HeadersPayload => new Span<byte>(_data, HeadersPayloadOffset, HeadersPayloadLength);
 
-        public int HeadersPayloadOffset => (HeadersHasPadding ? 1 : 0) + (HeadersHasPriority ? 5 : 0);
+        private int HeadersPayloadOffset => PayloadOffset + (HeadersHasPadding ? 1 : 0) + (HeadersHasPriority ? 5 : 0);
 
-        private int HeadersPayloadLength => PayloadLength - HeadersPayloadOffset - HeadersPadLength;
-
-        public Span<byte> HeadersPayload => Payload.Slice(HeadersPayloadOffset, HeadersPayloadLength);
+        private int HeadersPayloadLength => Length - ((HeadersHasPadding ? 1 : 0) + (HeadersHasPriority ? 5 : 0)) - HeadersPadLength;
 
         public void PrepareHeaders(Http2HeadersFrameFlags flags, int streamId)
         {
-            PayloadLength = (int)_maxFrameSize;
+            Length = MinAllowedMaxFrameSize - HeaderLength;
             Type = Http2FrameType.HEADERS;
             HeadersFlags = flags;
             StreamId = streamId;

@@ -43,6 +43,8 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
                 ConnectionAdapters = new List<IConnectionAdapter>(),
                 ConnectionFeatures = connectionFeatures,
                 MemoryPool = _memoryPool,
+                HttpConnectionId = long.MinValue,
+                Application = pair.Application,
                 Transport = pair.Transport,
                 ServiceContext = new TestServiceContext
                 {
@@ -64,7 +66,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
             var mockDebugger = new Mock<IDebugger>();
             mockDebugger.SetupGet(g => g.IsAttached).Returns(true);
             _httpConnection.Debugger = mockDebugger.Object;
-            _httpConnection.Initialize(_httpConnectionContext.Transport);
+            _httpConnection.Initialize(_httpConnectionContext.Transport, _httpConnectionContext.Application);
 
             var now = DateTimeOffset.Now;
             _httpConnection.Tick(now);
@@ -82,7 +84,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
             _httpConnection.Debugger = mockDebugger.Object;
             var bytesPerSecond = 100;
             var mockLogger = new Mock<IKestrelTrace>();
-            mockLogger.Setup(l => l.RequestBodyMinimumDataRateNotSatisfied(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<double>())).Throws(new InvalidOperationException("Should not log"));
+            mockLogger.Setup(l => l.RequestBodyMininumDataRateNotSatisfied(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<double>())).Throws(new InvalidOperationException("Should not log"));
 
             TickBodyWithMinimumDataRate(mockLogger.Object, bytesPerSecond);
 
@@ -99,7 +101,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
             // Timed out
             Assert.True(_httpConnection.RequestTimedOut);
             mockLogger.Verify(logger =>
-                logger.RequestBodyMinimumDataRateNotSatisfied(It.IsAny<string>(), It.IsAny<string>(), bytesPerSecond), Times.Once);
+                logger.RequestBodyMininumDataRateNotSatisfied(It.IsAny<string>(), It.IsAny<string>(), bytesPerSecond), Times.Once);
         }
 
         private void TickBodyWithMinimumDataRate(IKestrelTrace logger, int bytesPerSecond)
@@ -111,7 +113,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
 
             _httpConnectionContext.ServiceContext.Log = logger;
 
-            _httpConnection.Initialize(_httpConnectionContext.Transport);
+            _httpConnection.Initialize(_httpConnectionContext.Transport, _httpConnectionContext.Application);
             _httpConnection.Http1Connection.Reset();
 
             // Initialize timestamp
@@ -138,7 +140,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
             var mockLogger = new Mock<IKestrelTrace>();
             _httpConnectionContext.ServiceContext.Log = mockLogger.Object;
 
-            _httpConnection.Initialize(_httpConnectionContext.Transport);
+            _httpConnection.Initialize(_httpConnectionContext.Transport, _httpConnectionContext.Application);
             _httpConnection.Http1Connection.Reset();
 
             // Initialize timestamp
@@ -155,7 +157,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
             // Not timed out
             Assert.False(_httpConnection.RequestTimedOut);
             mockLogger.Verify(logger =>
-                logger.RequestBodyMinimumDataRateNotSatisfied(It.IsAny<string>(), It.IsAny<string>(), bytesPerSecond), Times.Never);
+                logger.RequestBodyMininumDataRateNotSatisfied(It.IsAny<string>(), It.IsAny<string>(), bytesPerSecond), Times.Never);
 
             // Tick after grace period w/ low data rate
             now += TimeSpan.FromSeconds(2);
@@ -165,7 +167,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
             // Timed out
             Assert.True(_httpConnection.RequestTimedOut);
             mockLogger.Verify(logger =>
-                logger.RequestBodyMinimumDataRateNotSatisfied(It.IsAny<string>(), It.IsAny<string>(), bytesPerSecond), Times.Once);
+                logger.RequestBodyMininumDataRateNotSatisfied(It.IsAny<string>(), It.IsAny<string>(), bytesPerSecond), Times.Once);
         }
 
         [Fact]
@@ -180,7 +182,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
             var mockLogger = new Mock<IKestrelTrace>();
             _httpConnectionContext.ServiceContext.Log = mockLogger.Object;
 
-            _httpConnection.Initialize(_httpConnectionContext.Transport);
+            _httpConnection.Initialize(_httpConnectionContext.Transport, _httpConnectionContext.Application);
             _httpConnection.Http1Connection.Reset();
 
             // Initialize timestamp
@@ -202,7 +204,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
             // Not timed out
             Assert.False(_httpConnection.RequestTimedOut);
             mockLogger.Verify(logger =>
-                logger.RequestBodyMinimumDataRateNotSatisfied(It.IsAny<string>(), It.IsAny<string>(), bytesPerSecond), Times.Never);
+                logger.RequestBodyMininumDataRateNotSatisfied(It.IsAny<string>(), It.IsAny<string>(), bytesPerSecond), Times.Never);
 
             // Data rate: 150 bytes/second
             now += TimeSpan.FromSeconds(1);
@@ -212,7 +214,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
             // Not timed out
             Assert.False(_httpConnection.RequestTimedOut);
             mockLogger.Verify(logger =>
-                logger.RequestBodyMinimumDataRateNotSatisfied(It.IsAny<string>(), It.IsAny<string>(), bytesPerSecond), Times.Never);
+                logger.RequestBodyMininumDataRateNotSatisfied(It.IsAny<string>(), It.IsAny<string>(), bytesPerSecond), Times.Never);
 
             // Data rate: 120 bytes/second
             now += TimeSpan.FromSeconds(1);
@@ -222,7 +224,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
             // Not timed out
             Assert.False(_httpConnection.RequestTimedOut);
             mockLogger.Verify(logger =>
-                logger.RequestBodyMinimumDataRateNotSatisfied(It.IsAny<string>(), It.IsAny<string>(), bytesPerSecond), Times.Never);
+                logger.RequestBodyMininumDataRateNotSatisfied(It.IsAny<string>(), It.IsAny<string>(), bytesPerSecond), Times.Never);
 
             // Data rate: 100 bytes/second
             now += TimeSpan.FromSeconds(1);
@@ -232,7 +234,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
             // Not timed out
             Assert.False(_httpConnection.RequestTimedOut);
             mockLogger.Verify(logger =>
-                logger.RequestBodyMinimumDataRateNotSatisfied(It.IsAny<string>(), It.IsAny<string>(), bytesPerSecond), Times.Never);
+                logger.RequestBodyMininumDataRateNotSatisfied(It.IsAny<string>(), It.IsAny<string>(), bytesPerSecond), Times.Never);
 
             // Data rate: ~85 bytes/second
             now += TimeSpan.FromSeconds(1);
@@ -242,7 +244,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
             // Timed out
             Assert.True(_httpConnection.RequestTimedOut);
             mockLogger.Verify(logger =>
-                logger.RequestBodyMinimumDataRateNotSatisfied(It.IsAny<string>(), It.IsAny<string>(), bytesPerSecond), Times.Once);
+                logger.RequestBodyMininumDataRateNotSatisfied(It.IsAny<string>(), It.IsAny<string>(), bytesPerSecond), Times.Once);
         }
 
         [Fact]
@@ -257,7 +259,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
             var mockLogger = new Mock<IKestrelTrace>();
             _httpConnectionContext.ServiceContext.Log = mockLogger.Object;
 
-            _httpConnection.Initialize(_httpConnectionContext.Transport);
+            _httpConnection.Initialize(_httpConnectionContext.Transport, _httpConnectionContext.Application);
             _httpConnection.Http1Connection.Reset();
 
             // Initialize timestamp
@@ -285,7 +287,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
             // Not timed out
             Assert.False(_httpConnection.RequestTimedOut);
             mockLogger.Verify(
-                logger => logger.RequestBodyMinimumDataRateNotSatisfied(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<double>()),
+                logger => logger.RequestBodyMininumDataRateNotSatisfied(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<double>()),
                 Times.Never);
 
             // Resume at 6.5s
@@ -299,7 +301,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
             // Not timed out
             Assert.False(_httpConnection.RequestTimedOut);
             mockLogger.Verify(
-                logger => logger.RequestBodyMinimumDataRateNotSatisfied(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<double>()),
+                logger => logger.RequestBodyMininumDataRateNotSatisfied(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<double>()),
                 Times.Never);
 
             // Tick at 10s, expected counted time is 7s, expected data rate drops below 100 bytes/second
@@ -309,7 +311,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
             // Timed out
             Assert.True(_httpConnection.RequestTimedOut);
             mockLogger.Verify(
-                logger => logger.RequestBodyMinimumDataRateNotSatisfied(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<double>()),
+                logger => logger.RequestBodyMininumDataRateNotSatisfied(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<double>()),
                 Times.Once);
         }
 
@@ -325,7 +327,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
             var mockLogger = new Mock<IKestrelTrace>();
             _httpConnectionContext.ServiceContext.Log = mockLogger.Object;
 
-            _httpConnection.Initialize(_httpConnectionContext.Transport);
+            _httpConnection.Initialize(_httpConnectionContext.Transport, _httpConnectionContext.Application);
             _httpConnection.Http1Connection.Reset();
 
             // Initialize timestamp
@@ -341,7 +343,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
             // Not timed out
             Assert.False(_httpConnection.RequestTimedOut);
             mockLogger.Verify(
-                logger => logger.RequestBodyMinimumDataRateNotSatisfied(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<double>()),
+                logger => logger.RequestBodyMininumDataRateNotSatisfied(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<double>()),
                 Times.Never);
 
             // Pause at 2.25s
@@ -360,7 +362,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
             // Not timed out
             Assert.False(_httpConnection.RequestTimedOut);
             mockLogger.Verify(
-                logger => logger.RequestBodyMinimumDataRateNotSatisfied(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<double>()),
+                logger => logger.RequestBodyMininumDataRateNotSatisfied(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<double>()),
                 Times.Never);
 
             // Tick at 4s, expected counted time is 4s, expected data rate drops below 100 bytes/second
@@ -370,7 +372,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
             // Timed out
             Assert.True(_httpConnection.RequestTimedOut);
             mockLogger.Verify(
-                logger => logger.RequestBodyMinimumDataRateNotSatisfied(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<double>()),
+                logger => logger.RequestBodyMininumDataRateNotSatisfied(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<double>()),
                 Times.Once);
         }
 
@@ -387,7 +389,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
             var mockLogger = new Mock<IKestrelTrace>();
             _httpConnectionContext.ServiceContext.Log = mockLogger.Object;
 
-            _httpConnection.Initialize(_httpConnectionContext.Transport);
+            _httpConnection.Initialize(_httpConnectionContext.Transport, _httpConnectionContext.Application);
             _httpConnection.Http1Connection.Reset();
 
             var startTime = systemClock.UtcNow;
@@ -428,7 +430,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
             var mockLogger = new Mock<IKestrelTrace>();
             _httpConnectionContext.ServiceContext.Log = mockLogger.Object;
 
-            _httpConnection.Initialize(_httpConnectionContext.Transport);
+            _httpConnection.Initialize(_httpConnectionContext.Transport, _httpConnectionContext.Application);
             _httpConnection.Http1Connection.Reset();
             _httpConnection.Http1Connection.RequestAborted.Register(() =>
             {
@@ -462,7 +464,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
             var mockLogger = new Mock<IKestrelTrace>();
             _httpConnectionContext.ServiceContext.Log = mockLogger.Object;
 
-            _httpConnection.Initialize(_httpConnectionContext.Transport);
+            _httpConnection.Initialize(_httpConnectionContext.Transport, _httpConnectionContext.Application);
             _httpConnection.Http1Connection.Reset();
             _httpConnection.Http1Connection.RequestAborted.Register(() =>
             {
@@ -504,7 +506,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
             var mockLogger = new Mock<IKestrelTrace>();
             _httpConnectionContext.ServiceContext.Log = mockLogger.Object;
 
-            _httpConnection.Initialize(_httpConnectionContext.Transport);
+            _httpConnection.Initialize(_httpConnectionContext.Transport, _httpConnectionContext.Application);
             _httpConnection.Http1Connection.Reset();
             _httpConnection.Http1Connection.RequestAborted.Register(() =>
             {
@@ -539,7 +541,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
         }
 
         [Fact]
-        public async Task WriteTimingAbortsConnectionWhenRepeatedSmallWritesDoNotCompleteWithMinimumDataRate()
+        public async Task WriteTimingAbortsConnectionWhenRepeadtedSmallWritesDoNotCompleteWithMinimumDataRate()
         {
             var systemClock = new MockSystemClock();
             var minResponseDataRate = new MinDataRate(bytesPerSecond: 100, gracePeriod: TimeSpan.FromSeconds(5));
@@ -553,7 +555,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
             var mockLogger = new Mock<IKestrelTrace>();
             _httpConnectionContext.ServiceContext.Log = mockLogger.Object;
 
-            _httpConnection.Initialize(_httpConnectionContext.Transport);
+            _httpConnection.Initialize(_httpConnectionContext.Transport, _httpConnectionContext.Application);
             _httpConnection.Http1Connection.Reset();
             _httpConnection.Http1Connection.RequestAborted.Register(() =>
             {

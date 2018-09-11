@@ -14,7 +14,6 @@
 
   <ItemGroup>
     <Compile Include="..\shared\ThrowHelper.cs" />
-    <Compile Include="..\..\shared\Microsoft.Extensions.Buffers.MemoryPool.Sources\*.cs" />
   </ItemGroup>
 
   <ItemGroup>

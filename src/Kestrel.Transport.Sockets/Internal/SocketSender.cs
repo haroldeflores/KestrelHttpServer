@@ -11,15 +11,23 @@ using System.Runtime.InteropServices;
 
 namespace Microsoft.AspNetCore.Server.Kestrel.Transport.Sockets.Internal
 {
-    public sealed class SocketSender : SocketSenderReceiverBase
+    public class SocketSender : IDisposable
     {
+        private readonly Socket _socket;
+        private readonly SocketAsyncEventArgs _eventArgs = new SocketAsyncEventArgs();
+        private readonly SocketAwaitable _awaitable;
+
         private List<ArraySegment<byte>> _bufferList;
 
-        public SocketSender(Socket socket, PipeScheduler scheduler) : base(socket, scheduler)
+        public SocketSender(Socket socket, PipeScheduler scheduler)
         {
+            _socket = socket;
+            _awaitable = new SocketAwaitable(scheduler);
+            _eventArgs.UserToken = _awaitable;
+            _eventArgs.Completed += (_, e) => ((SocketAwaitable)e.UserToken).Complete(e.BytesTransferred, e.SocketError);
         }
 
-        public SocketAwaitableEventArgs SendAsync(ReadOnlySequence<byte> buffers)
+        public SocketAwaitable SendAsync(ReadOnlySequence<byte> buffers)
         {
             if (buffers.IsSingleSegment)
             {
@@ -27,49 +35,45 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Transport.Sockets.Internal
             }
 
 #if NETCOREAPP2_1
-            if (!_awaitableEventArgs.MemoryBuffer.Equals(Memory<byte>.Empty))
-#elif NETSTANDARD2_0
-            if (_awaitableEventArgs.Buffer != null)
+            if (!_eventArgs.MemoryBuffer.Equals(Memory<byte>.Empty))
 #else
-#error TFMs need to be updated
+            if (_eventArgs.Buffer != null)
 #endif
             {
-                _awaitableEventArgs.SetBuffer(null, 0, 0);
+                _eventArgs.SetBuffer(null, 0, 0);
             }
 
-            _awaitableEventArgs.BufferList = GetBufferList(buffers);
+            _eventArgs.BufferList = GetBufferList(buffers);
 
-            if (!_socket.SendAsync(_awaitableEventArgs))
+            if (!_socket.SendAsync(_eventArgs))
             {
-                _awaitableEventArgs.Complete();
+                _awaitable.Complete(_eventArgs.BytesTransferred, _eventArgs.SocketError);
             }
 
-            return _awaitableEventArgs;
+            return _awaitable;
         }
 
-        private SocketAwaitableEventArgs SendAsync(ReadOnlyMemory<byte> memory)
+        private SocketAwaitable SendAsync(ReadOnlyMemory<byte> memory)
         {
             // The BufferList getter is much less expensive then the setter.
-            if (_awaitableEventArgs.BufferList != null)
+            if (_eventArgs.BufferList != null)
             {
-                _awaitableEventArgs.BufferList = null;
+                _eventArgs.BufferList = null;
             }
 
 #if NETCOREAPP2_1
-            _awaitableEventArgs.SetBuffer(MemoryMarshal.AsMemory(memory));
-#elif NETSTANDARD2_0
+            _eventArgs.SetBuffer(MemoryMarshal.AsMemory(memory));
+#else
             var segment = memory.GetArray();
 
-            _awaitableEventArgs.SetBuffer(segment.Array, segment.Offset, segment.Count);
-#else
-#error TFMs need to be updated
+            _eventArgs.SetBuffer(segment.Array, segment.Offset, segment.Count);
 #endif
-            if (!_socket.SendAsync(_awaitableEventArgs))
+            if (!_socket.SendAsync(_eventArgs))
             {
-                _awaitableEventArgs.Complete();
+                _awaitable.Complete(_eventArgs.BytesTransferred, _eventArgs.SocketError);
             }
 
-            return _awaitableEventArgs;
+            return _awaitable;
         }
 
         private List<ArraySegment<byte>> GetBufferList(ReadOnlySequence<byte> buffer)
@@ -93,6 +97,11 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Transport.Sockets.Internal
             }
 
             return _bufferList;
+        }
+
+        public void Dispose()
+        {
+            _eventArgs.Dispose();
         }
     }
 }
