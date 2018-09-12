@@ -18,6 +18,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http
         private readonly HttpProtocol _context;
 
         private bool _send100Continue = true;
+        private long _consumedBytes;
 
         protected MessageBody(HttpProtocol context)
         {
@@ -42,19 +43,21 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http
 
             while (true)
             {
-                var result = await _context.RequestBodyPipe.Reader.ReadAsync();
+                var result = await _context.RequestBodyPipe.Reader.ReadAsync(cancellationToken);
                 var readableBuffer = result.Buffer;
                 var consumed = readableBuffer.End;
+                var actual = 0;
 
                 try
                 {
                     if (!readableBuffer.IsEmpty)
                     {
-                        //  buffer.Count is int
-                        var actual = (int) Math.Min(readableBuffer.Length, buffer.Length);
+                        // buffer.Count is int
+                        actual = (int)Math.Min(readableBuffer.Length, buffer.Length);
                         var slice = readableBuffer.Slice(0, actual);
                         consumed = readableBuffer.GetPosition(actual);
                         slice.CopyTo(buffer.Span);
+
                         return actual;
                     }
 
@@ -66,6 +69,10 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http
                 finally
                 {
                     _context.RequestBodyPipe.Reader.AdvanceTo(consumed);
+
+                    // Update the flow-control window after advancing the pipe reader, so we don't risk overfilling
+                    // the pipe despite the client being well-behaved.
+                    OnDataRead(actual);
                 }
             }
         }
@@ -76,9 +83,10 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http
 
             while (true)
             {
-                var result = await _context.RequestBodyPipe.Reader.ReadAsync();
+                var result = await _context.RequestBodyPipe.Reader.ReadAsync(cancellationToken);
                 var readableBuffer = result.Buffer;
                 var consumed = readableBuffer.End;
+                var bytesRead = 0;
 
                 try
                 {
@@ -89,11 +97,16 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http
                             // REVIEW: This *could* be slower if 2 things are true
                             // - The WriteAsync(ReadOnlyMemory<byte>) isn't overridden on the destination
                             // - We change the Kestrel Memory Pool to not use pinned arrays but instead use native memory
+
+                            bytesRead += memory.Length;
+
 #if NETCOREAPP2_1
-                            await destination.WriteAsync(memory);
-#else
+                            await destination.WriteAsync(memory, cancellationToken);
+#elif NETSTANDARD2_0
                             var array = memory.GetArray();
                             await destination.WriteAsync(array.Array, array.Offset, array.Count, cancellationToken);
+#else
+#error TFMs need to be updated
 #endif
                         }
                     }
@@ -106,6 +119,10 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http
                 finally
                 {
                     _context.RequestBodyPipe.Reader.AdvanceTo(consumed);
+
+                    // Update the flow-control window after advancing the pipe reader, so we don't risk overfilling
+                    // the pipe despite the client being well-behaved.
+                    OnDataRead(bytesRead);
                 }
             }
         }
@@ -146,6 +163,20 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http
 
         protected virtual void OnReadStarted()
         {
+        }
+
+        protected virtual void OnDataRead(int bytesRead)
+        {
+        }
+
+        protected void AddAndCheckConsumedBytes(long consumedBytes)
+        {
+            _consumedBytes += consumedBytes;
+
+            if (_consumedBytes > _context.MaxRequestBodySize)
+            {
+                BadHttpRequestException.Throw(RequestRejectionReason.RequestBodyTooLarge);
+            }
         }
 
         private class ForZeroContentLength : MessageBody
