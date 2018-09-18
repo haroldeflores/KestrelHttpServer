@@ -6,23 +6,14 @@ using Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http;
 
 namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http2
 {
-    public class Http2MessageBody : MessageBody
+    public abstract class Http2MessageBody : MessageBody
     {
         private readonly Http2Stream _context;
 
-        private Http2MessageBody(Http2Stream context)
+        protected Http2MessageBody(Http2Stream context)
             : base(context)
         {
             _context = context;
-        }
-
-        protected override void OnReadStarting()
-        {
-            // Note ContentLength or MaxRequestBodySize may be null
-            if (_context.RequestHeaders.ContentLength > _context.MaxRequestBodySize)
-            {
-                BadHttpRequestException.Throw(RequestRejectionReason.RequestBodyTooLarge);
-            }
         }
 
         protected override void OnReadStarted()
@@ -34,26 +25,33 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http2
             }
         }
 
-        protected override void OnDataRead(int bytesRead)
-        {
-            _context.OnDataRead(bytesRead);
-            AddAndCheckConsumedBytes(bytesRead);
-        }
-
         protected override Task OnConsumeAsync() => Task.CompletedTask;
 
-        public override Task StopAsync() => Task.CompletedTask;
+        public override Task StopAsync()
+        {
+            _context.RequestBodyPipe.Reader.Complete();
+            _context.RequestBodyPipe.Writer.Complete();
+            return Task.CompletedTask;
+        }
 
         public static MessageBody For(
             HttpRequestHeaders headers,
             Http2Stream context)
         {
-            if (context.EndStreamReceived && !context.RequestBodyStarted)
+            if (context.EndStreamReceived)
             {
                 return ZeroContentLengthClose;
             }
 
-            return new Http2MessageBody(context);
+            return new ForHttp2(context);
+        }
+
+        private class ForHttp2 : Http2MessageBody
+        {
+            public ForHttp2(Http2Stream context)
+                : base(context)
+            {
+            }
         }
     }
 }

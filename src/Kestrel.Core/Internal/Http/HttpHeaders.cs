@@ -7,7 +7,6 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Runtime.CompilerServices;
 using Microsoft.AspNetCore.Http;
-using Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Infrastructure;
 using Microsoft.Extensions.Primitives;
 
 namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http
@@ -45,10 +44,6 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http
                 if (_isReadOnly)
                 {
                     ThrowHeadersReadOnlyException();
-                }
-                if (string.IsNullOrEmpty(key))
-                {
-                    ThrowInvalidEmptyHeaderName();
                 }
                 if (value.Count == 0)
                 {
@@ -175,10 +170,6 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http
             {
                 ThrowHeadersReadOnlyException();
             }
-            if (string.IsNullOrEmpty(key))
-            {
-                ThrowInvalidEmptyHeaderName();
-            }
 
             if (value.Count > 0 && !AddValueFast(key, value))
             {
@@ -250,34 +241,27 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http
             return TryGetValueFast(key, out value);
         }
 
-        public static void ValidateHeaderValueCharacters(in StringValues headerValues)
+        public static void ValidateHeaderCharacters(in StringValues headerValues)
         {
             var count = headerValues.Count;
             for (var i = 0; i < count; i++)
 
             {
-                ValidateHeaderValueCharacters(headerValues[i]);
+                ValidateHeaderCharacters(headerValues[i]);
             }
         }
 
-        public static void ValidateHeaderValueCharacters(string headerCharacters)
+        public static void ValidateHeaderCharacters(string headerCharacters)
         {
             if (headerCharacters != null)
             {
-                var invalid = HttpCharacters.IndexOfInvalidFieldValueChar(headerCharacters);
-                if (invalid >= 0)
+                foreach (var ch in headerCharacters)
                 {
-                    ThrowInvalidHeaderCharacter(headerCharacters[invalid]);
+                    if (ch < 0x20 || ch > 0x7E)
+                    {
+                        ThrowInvalidHeaderCharacter(ch);
+                    }
                 }
-            }
-        }
-
-        public static void ValidateHeaderNameCharacters(string headerCharacters)
-        {
-            var invalid = HttpCharacters.IndexOfInvalidTokenChar(headerCharacters);
-            if (invalid >= 0)
-            {
-                ThrowInvalidHeaderCharacter(headerCharacters[invalid]);
             }
         }
 
@@ -455,11 +439,6 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http
         private static void ThrowInvalidHeaderCharacter(char ch)
         {
             throw new InvalidOperationException(CoreStrings.FormatInvalidAsciiOrControlChar(string.Format("0x{0:X4}", (ushort)ch)));
-        }
-
-        private static void ThrowInvalidEmptyHeaderName()
-        {
-            throw new InvalidOperationException(CoreStrings.InvalidEmptyHeaderName);
         }
     }
 }

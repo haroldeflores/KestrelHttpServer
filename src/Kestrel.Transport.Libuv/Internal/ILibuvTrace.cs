@@ -27,7 +27,5 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Transport.Libuv.Internal
         void ConnectionPause(string connectionId);
 
         void ConnectionResume(string connectionId);
-
-        void ConnectionAborted(string connectionId);
     }
 }

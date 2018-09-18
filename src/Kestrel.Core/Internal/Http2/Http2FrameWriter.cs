@@ -3,72 +3,36 @@
 
 using System;
 using System.Buffers;
-using System.Buffers.Binary;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.IO.Pipelines;
 using System.Threading;
 using System.Threading.Tasks;
-using Microsoft.AspNetCore.Connections;
 using Microsoft.AspNetCore.Http;
-using Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http;
-using Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http2.FlowControl;
 using Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http2.HPack;
 using Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Infrastructure;
 
 namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http2
 {
-    public class Http2FrameWriter
+    public class Http2FrameWriter : IHttp2FrameWriter
     {
         // Literal Header Field without Indexing - Indexed Name (Index 8 - :status)
         private static readonly byte[] _continueBytes = new byte[] { 0x08, 0x03, (byte)'1', (byte)'0', (byte)'0' };
 
-        private uint _maxFrameSize = Http2PeerSettings.MinAllowedMaxFrameSize;
-        private byte[] _headerEncodingBuffer;
-        private Http2Frame _outgoingFrame;
+        private readonly Http2Frame _outgoingFrame = new Http2Frame();
         private readonly object _writeLock = new object();
         private readonly HPackEncoder _hpackEncoder = new HPackEncoder();
         private readonly PipeWriter _outputWriter;
-        private bool _aborted;
-        private readonly ConnectionContext _connectionContext;
-        private readonly OutputFlowControl _connectionOutputFlowControl;
-        private readonly string _connectionId;
-        private readonly IKestrelTrace _log;
-        private readonly StreamSafePipeFlusher _flusher;
+        private readonly PipeReader _outputReader;
 
         private bool _completed;
 
-        public Http2FrameWriter(
-            PipeWriter outputPipeWriter,
-            ConnectionContext connectionContext,
-            OutputFlowControl connectionOutputFlowControl,
-            ITimeoutControl timeoutControl,
-            string connectionId,
-            IKestrelTrace log)
+        public Http2FrameWriter(PipeWriter outputPipeWriter, PipeReader outputPipeReader)
         {
             _outputWriter = outputPipeWriter;
-            _connectionContext = connectionContext;
-            _connectionOutputFlowControl = connectionOutputFlowControl;
-            _connectionId = connectionId;
-            _log = log;
-            _flusher = new StreamSafePipeFlusher(_outputWriter, timeoutControl);
-            _outgoingFrame = new Http2Frame();
-            _headerEncodingBuffer = new byte[_maxFrameSize];
+            _outputReader = outputPipeReader;
         }
 
-        public void UpdateMaxFrameSize(uint maxFrameSize)
-        {
-            lock (_writeLock)
-            {
-                if (_maxFrameSize != maxFrameSize)
-                {
-                    _maxFrameSize = maxFrameSize;
-                    _headerEncodingBuffer = new byte[_maxFrameSize];
-                }
-            }
-        }
-
-        public void Complete()
+        public void Abort(Exception ex)
         {
             lock (_writeLock)
             {
@@ -78,37 +42,16 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http2
                 }
 
                 _completed = true;
-                _connectionOutputFlowControl.Abort();
-                _outputWriter.Complete();
+                _outputReader.CancelPendingRead();
+                _outputWriter.Complete(ex);
             }
         }
 
-        public void Abort(ConnectionAbortedException error)
+        public Task FlushAsync(CancellationToken cancellationToken)
         {
             lock (_writeLock)
             {
-                if (_aborted)
-                {
-                    return;
-                }
-
-                _aborted = true;
-                _connectionContext.Abort(error);
-
-                Complete();
-            }
-        }
-
-        public Task FlushAsync(IHttpOutputProducer outputProducer, CancellationToken cancellationToken)
-        {
-            lock (_writeLock)
-            {
-                if (_completed)
-                {
-                    return Task.CompletedTask;
-                }
-
-                return _flusher.FlushAsync(0, outputProducer, cancellationToken);
+                return WriteAsync(Constants.EmptyData);
             }
         }
 
@@ -116,418 +59,154 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http2
         {
             lock (_writeLock)
             {
-                if (_completed)
-                {
-                    return Task.CompletedTask;
-                }
-
                 _outgoingFrame.PrepareHeaders(Http2HeadersFrameFlags.END_HEADERS, streamId);
-                _outgoingFrame.PayloadLength = _continueBytes.Length;
-                WriteHeaderUnsynchronized();
-                _outputWriter.Write(_continueBytes);
-                return _flusher.FlushAsync();
+                _outgoingFrame.Length = _continueBytes.Length;
+                _continueBytes.CopyTo(_outgoingFrame.HeadersPayload);
+
+                return WriteAsync(_outgoingFrame.Raw);
             }
         }
 
-        // Optional header fields for padding and priority are not implemented.
-        /* https://tools.ietf.org/html/rfc7540#section-6.2
-            +---------------+
-            |Pad Length? (8)|
-            +-+-------------+-----------------------------------------------+
-            |E|                 Stream Dependency? (31)                     |
-            +-+-------------+-----------------------------------------------+
-            |  Weight? (8)  |
-            +-+-------------+-----------------------------------------------+
-            |                   Header Block Fragment (*)                 ...
-            +---------------------------------------------------------------+
-            |                           Padding (*)                       ...
-            +---------------------------------------------------------------+
-        */
         public void WriteResponseHeaders(int streamId, int statusCode, IHeaderDictionary headers)
         {
             lock (_writeLock)
             {
-                if (_completed)
+                _outgoingFrame.PrepareHeaders(Http2HeadersFrameFlags.NONE, streamId);
+
+                var done = _hpackEncoder.BeginEncode(statusCode, EnumerateHeaders(headers), _outgoingFrame.Payload, out var payloadLength);
+                _outgoingFrame.Length = payloadLength;
+
+                if (done)
                 {
-                    return;
+                    _outgoingFrame.HeadersFlags = Http2HeadersFrameFlags.END_HEADERS;
                 }
 
-                try
-                {
-                    _outgoingFrame.PrepareHeaders(Http2HeadersFrameFlags.NONE, streamId);
-                    var buffer = _headerEncodingBuffer.AsSpan();
-                    var done = _hpackEncoder.BeginEncode(statusCode, EnumerateHeaders(headers), buffer, out var payloadLength);
+                Append(_outgoingFrame.Raw);
 
-                    _outgoingFrame.PayloadLength = payloadLength;
+                while (!done)
+                {
+                    _outgoingFrame.PrepareContinuation(Http2ContinuationFrameFlags.NONE, streamId);
+
+                    done = _hpackEncoder.Encode(_outgoingFrame.Payload, out var length);
+                    _outgoingFrame.Length = length;
 
                     if (done)
                     {
-                        _outgoingFrame.HeadersFlags = Http2HeadersFrameFlags.END_HEADERS;
+                        _outgoingFrame.ContinuationFlags = Http2ContinuationFrameFlags.END_HEADERS;
                     }
 
-                    WriteHeaderUnsynchronized();
-                    _outputWriter.Write(buffer.Slice(0, payloadLength));
-
-                    while (!done)
-                    {
-                        _outgoingFrame.PrepareContinuation(Http2ContinuationFrameFlags.NONE, streamId);
-
-                        done = _hpackEncoder.Encode(buffer, out payloadLength);
-                        _outgoingFrame.PayloadLength = payloadLength;
-
-                        if (done)
-                        {
-                            _outgoingFrame.ContinuationFlags = Http2ContinuationFrameFlags.END_HEADERS;
-                        }
-
-                        WriteHeaderUnsynchronized();
-                        _outputWriter.Write(buffer.Slice(0, payloadLength));
-                    }
-                }
-                catch (HPackEncodingException hex)
-                {
-                    // Header errors are fatal to the connection. We don't have a direct way to signal this to the Http2Connection.
-                    _connectionContext.Abort(new ConnectionAbortedException("", hex));
-                    throw new InvalidOperationException("", hex); // Report the error to the user if this was the first write.
+                    Append(_outgoingFrame.Raw);
                 }
             }
         }
 
-        public Task WriteDataAsync(int streamId, StreamOutputFlowControl flowControl, ReadOnlySequence<byte> data, bool endStream)
+        public Task WriteDataAsync(int streamId, ReadOnlySpan<byte> data, CancellationToken cancellationToken)
+            => WriteDataAsync(streamId, data, endStream: false, cancellationToken: cancellationToken);
+
+        public Task WriteDataAsync(int streamId, ReadOnlySpan<byte> data, bool endStream, CancellationToken cancellationToken)
         {
-            // The Length property of a ReadOnlySequence can be expensive, so we cache the value.
-            var dataLength = data.Length;
+            var tasks = new List<Task>();
 
             lock (_writeLock)
             {
-                if (_completed || flowControl.IsAborted)
+                _outgoingFrame.PrepareData(streamId);
+
+                while (data.Length > _outgoingFrame.Length)
                 {
-                    return Task.CompletedTask;
+                    data.Slice(0, _outgoingFrame.Length).CopyTo(_outgoingFrame.Payload);
+                    data = data.Slice(_outgoingFrame.Length);
+
+                    tasks.Add(WriteAsync(_outgoingFrame.Raw, cancellationToken));
                 }
 
-                // Zero-length data frames are allowed to be sent immediately even if there is no space available in the flow control window.
-                // https://httpwg.org/specs/rfc7540.html#rfc.section.6.9.1
-                if (dataLength != 0 && dataLength > flowControl.Available)
+                _outgoingFrame.Length = data.Length;
+
+                if (endStream)
                 {
-                    return WriteDataAsyncAwaited(streamId, flowControl, data, dataLength, endStream);
+                    _outgoingFrame.DataFlags = Http2DataFrameFlags.END_STREAM;
                 }
 
-                // This cast is safe since if dataLength would overflow an int, it's guaranteed to be greater than the available flow control window.
-                flowControl.Advance((int)dataLength);
-                return WriteDataUnsynchronizedAsync(streamId, data, endStream);
+                data.CopyTo(_outgoingFrame.Payload);
+
+                tasks.Add(WriteAsync(_outgoingFrame.Raw, cancellationToken));
+
+                return Task.WhenAll(tasks);
             }
         }
 
-        /*  Padding is not implemented
-            +---------------+
-            |Pad Length? (8)|
-            +---------------+-----------------------------------------------+
-            |                            Data (*)                         ...
-            +---------------------------------------------------------------+
-            |                           Padding (*)                       ...
-            +---------------------------------------------------------------+
-        */
-        private Task WriteDataUnsynchronizedAsync(int streamId, ReadOnlySequence<byte> data, bool endStream)
-        {
-            // Note padding is not implemented
-            _outgoingFrame.PrepareData(streamId);
-
-            var dataPayloadLength = (int)_maxFrameSize; // Minus padding
-
-            while (data.Length > dataPayloadLength)
-            {
-                var currentData = data.Slice(0, dataPayloadLength);
-                _outgoingFrame.PayloadLength = dataPayloadLength; // Plus padding
-
-                WriteHeaderUnsynchronized();
-
-                foreach (var buffer in currentData)
-                {
-                    _outputWriter.Write(buffer.Span);
-                }
-
-                // Plus padding
-
-                data = data.Slice(dataPayloadLength);
-            }
-
-            if (endStream)
-            {
-                _outgoingFrame.DataFlags |= Http2DataFrameFlags.END_STREAM;
-            }
-
-            _outgoingFrame.PayloadLength = (int)data.Length; // Plus padding
-
-            WriteHeaderUnsynchronized();
-
-            foreach (var buffer in data)
-            {
-                _outputWriter.Write(buffer.Span);
-            }
-
-            // Plus padding
-
-            return _flusher.FlushAsync();
-        }
-
-        private async Task WriteDataAsyncAwaited(int streamId, StreamOutputFlowControl flowControl, ReadOnlySequence<byte> data, long dataLength, bool endStream)
-        {
-            while (dataLength > 0)
-            {
-                OutputFlowControlAwaitable availabilityAwaitable;
-                var writeTask = Task.CompletedTask;
-
-                lock (_writeLock)
-                {
-                    if (_completed || flowControl.IsAborted)
-                    {
-                        break;
-                    }
-
-                    var actual = flowControl.AdvanceUpToAndWait(dataLength, out availabilityAwaitable);
-
-                    if (actual > 0)
-                    {
-                        if (actual < dataLength)
-                        {
-                            writeTask = WriteDataUnsynchronizedAsync(streamId, data.Slice(0, actual), endStream: false);
-                            data = data.Slice(actual);
-                            dataLength -= actual;
-                        }
-                        else
-                        {
-                            writeTask = WriteDataUnsynchronizedAsync(streamId, data, endStream);
-                            dataLength = 0;
-                        }
-                    }
-                }
-
-                // This awaitable releases continuations in FIFO order when the window updates.
-                // It should be very rare for a continuation to run without any availability.
-                if (availabilityAwaitable != null)
-                {
-                    await availabilityAwaitable;
-                }
-
-                await writeTask;
-            }
-
-            // Ensure that the application continuation isn't executed inline by ProcessWindowUpdateFrameAsync.
-            await ThreadPoolAwaitable.Instance;
-        }
-
-        /* https://tools.ietf.org/html/rfc7540#section-6.9
-            +-+-------------------------------------------------------------+
-            |R|              Window Size Increment (31)                     |
-            +-+-------------------------------------------------------------+
-        */
-        public Task WriteWindowUpdateAsync(int streamId, int sizeIncrement)
-        {
-            lock (_writeLock)
-            {
-                if (_completed)
-                {
-                    return Task.CompletedTask;
-                }
-
-                _outgoingFrame.PrepareWindowUpdate(streamId, sizeIncrement);
-                WriteHeaderUnsynchronized();
-                var buffer = _outputWriter.GetSpan(4);
-                Bitshifter.WriteUInt31BigEndian(buffer, (uint)sizeIncrement);
-                _outputWriter.Advance(4);
-                return _flusher.FlushAsync();
-            }
-        }
-
-        /* https://tools.ietf.org/html/rfc7540#section-6.4
-            +---------------------------------------------------------------+
-            |                        Error Code (32)                        |
-            +---------------------------------------------------------------+
-        */
         public Task WriteRstStreamAsync(int streamId, Http2ErrorCode errorCode)
         {
             lock (_writeLock)
             {
-                if (_completed)
-                {
-                    return Task.CompletedTask;
-                }
-
                 _outgoingFrame.PrepareRstStream(streamId, errorCode);
-                WriteHeaderUnsynchronized();
-                var buffer = _outputWriter.GetSpan(4);
-                BinaryPrimitives.WriteUInt32BigEndian(buffer, (uint)errorCode);
-                _outputWriter.Advance(4);
-
-                return _flusher.FlushAsync();
+                return WriteAsync(_outgoingFrame.Raw);
             }
         }
 
-        /* https://tools.ietf.org/html/rfc7540#section-6.5.1
-            List of:
-            +-------------------------------+
-            |       Identifier (16)         |
-            +-------------------------------+-------------------------------+
-            |                        Value (32)                             |
-            +---------------------------------------------------------------+
-        */
-        public Task WriteSettingsAsync(IList<Http2PeerSetting> settings)
+        public Task WriteSettingsAsync(Http2PeerSettings settings)
         {
             lock (_writeLock)
             {
-                if (_completed)
-                {
-                    return Task.CompletedTask;
-                }
-
+                // TODO: actually send settings
                 _outgoingFrame.PrepareSettings(Http2SettingsFrameFlags.NONE);
-                var settingsSize = settings.Count * Http2FrameReader.SettingSize;
-                _outgoingFrame.PayloadLength = settingsSize;
-                WriteHeaderUnsynchronized();
-
-                var buffer = _outputWriter.GetSpan(settingsSize).Slice(0, settingsSize); // GetSpan isn't precise
-                WriteSettings(settings, buffer);
-                _outputWriter.Advance(settingsSize);
-
-                return _flusher.FlushAsync();
+                return WriteAsync(_outgoingFrame.Raw);
             }
         }
 
-        internal static void WriteSettings(IList<Http2PeerSetting> settings, Span<byte> destination)
-        {
-            foreach (var setting in settings)
-            {
-                BinaryPrimitives.WriteUInt16BigEndian(destination, (ushort)setting.Parameter);
-                BinaryPrimitives.WriteUInt32BigEndian(destination.Slice(2), setting.Value);
-                destination = destination.Slice(Http2FrameReader.SettingSize);
-            }
-        }
-
-        // No payload
         public Task WriteSettingsAckAsync()
         {
             lock (_writeLock)
             {
-                if (_completed)
-                {
-                    return Task.CompletedTask;
-                }
-
                 _outgoingFrame.PrepareSettings(Http2SettingsFrameFlags.ACK);
-                WriteHeaderUnsynchronized();
-                return _flusher.FlushAsync();
+                return WriteAsync(_outgoingFrame.Raw);
             }
         }
 
-        /* https://tools.ietf.org/html/rfc7540#section-6.7
-            +---------------------------------------------------------------+
-            |                                                               |
-            |                      Opaque Data (64)                         |
-            |                                                               |
-            +---------------------------------------------------------------+
-        */
-        public Task WritePingAsync(Http2PingFrameFlags flags, ReadOnlySequence<byte> payload)
+        public Task WritePingAsync(Http2PingFrameFlags flags, ReadOnlySpan<byte> payload)
         {
             lock (_writeLock)
             {
-                if (_completed)
-                {
-                    return Task.CompletedTask;
-                }
-
                 _outgoingFrame.PreparePing(Http2PingFrameFlags.ACK);
-                Debug.Assert(payload.Length == _outgoingFrame.PayloadLength); // 8
-                WriteHeaderUnsynchronized();
-                foreach (var segment in payload)
-                {
-                    _outputWriter.Write(segment.Span);
-                }
-
-                return _flusher.FlushAsync();
+                payload.CopyTo(_outgoingFrame.Payload);
+                return WriteAsync(_outgoingFrame.Raw);
             }
         }
 
-        /* https://tools.ietf.org/html/rfc7540#section-6.8
-            +-+-------------------------------------------------------------+
-            |R|                  Last-Stream-ID (31)                        |
-            +-+-------------------------------------------------------------+
-            |                      Error Code (32)                          |
-            +---------------------------------------------------------------+
-            |                  Additional Debug Data (*)                    | (not implemented)
-            +---------------------------------------------------------------+
-        */
         public Task WriteGoAwayAsync(int lastStreamId, Http2ErrorCode errorCode)
         {
             lock (_writeLock)
             {
                 _outgoingFrame.PrepareGoAway(lastStreamId, errorCode);
-                WriteHeaderUnsynchronized();
-
-                var buffer = _outputWriter.GetSpan(8);
-                Bitshifter.WriteUInt31BigEndian(buffer, (uint)lastStreamId);
-                buffer = buffer.Slice(4);
-                BinaryPrimitives.WriteUInt32BigEndian(buffer, (uint)errorCode);
-                _outputWriter.Advance(8);
-
-                return _flusher.FlushAsync();
+                return WriteAsync(_outgoingFrame.Raw);
             }
         }
 
-        private void WriteHeaderUnsynchronized()
+        // Must be called with _writeLock
+        private void Append(ReadOnlySpan<byte> data)
         {
-            _log.Http2FrameSending(_connectionId, _outgoingFrame);
-            WriteHeader(_outgoingFrame, _outputWriter);
-        }
-
-        /* https://tools.ietf.org/html/rfc7540#section-4.1
-            +-----------------------------------------------+
-            |                 Length (24)                   |
-            +---------------+---------------+---------------+
-            |   Type (8)    |   Flags (8)   |
-            +-+-------------+---------------+-------------------------------+
-            |R|                 Stream Identifier (31)                      |
-            +=+=============================================================+
-            |                   Frame Payload (0...)                      ...
-            +---------------------------------------------------------------+
-        */
-        internal static void WriteHeader(Http2Frame frame, PipeWriter output)
-        {
-            var buffer = output.GetSpan(Http2FrameReader.HeaderLength);
-
-            Bitshifter.WriteUInt24BigEndian(buffer, (uint)frame.PayloadLength);
-            buffer = buffer.Slice(3);
-
-            buffer[0] = (byte)frame.Type;
-            buffer[1] = frame.Flags;
-            buffer = buffer.Slice(2);
-
-            Bitshifter.WriteUInt31BigEndian(buffer, (uint)frame.StreamId);
-
-            output.Advance(Http2FrameReader.HeaderLength);
-        }
-
-        public bool TryUpdateConnectionWindow(int bytes)
-        {
-            lock (_writeLock)
+            if (_completed)
             {
-                return _connectionOutputFlowControl.TryUpdateWindow(bytes);
+                return;
             }
+
+            _outputWriter.Write(data);
         }
 
-        public bool TryUpdateStreamWindow(StreamOutputFlowControl flowControl, int bytes)
+        // Must be called with _writeLock
+        private Task WriteAsync(ReadOnlySpan<byte> data, CancellationToken cancellationToken = default(CancellationToken))
         {
-            lock (_writeLock)
+            if (_completed)
             {
-                return flowControl.TryUpdateWindow(bytes);
+                return Task.CompletedTask;
             }
+
+            _outputWriter.Write(data);
+            return FlushAsync(_outputWriter, cancellationToken);
         }
 
-        public void AbortPendingStreamDataWrites(StreamOutputFlowControl flowControl)
+        private async Task FlushAsync(PipeWriter outputWriter, CancellationToken cancellationToken)
         {
-            lock (_writeLock)
-            {
-                flowControl.Abort();
-            }
+            await outputWriter.FlushAsync(cancellationToken);
         }
 
         private static IEnumerable<KeyValuePair<string, string>> EnumerateHeaders(IHeaderDictionary headers)

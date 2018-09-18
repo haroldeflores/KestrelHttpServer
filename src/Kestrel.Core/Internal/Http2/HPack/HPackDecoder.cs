@@ -2,7 +2,6 @@
 // Licensed under the Apache License, Version 2.0. See License.txt in the project root for license information.
 
 using System;
-using System.Buffers;
 using Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http;
 
 namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http2.HPack
@@ -95,7 +94,6 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http2.HPack
         private int _headerValueLength;
         private bool _index;
         private bool _huffman;
-        private bool _headersObserved;
 
         public HPackDecoder(int maxDynamicTableSize)
             : this(maxDynamicTableSize, new DynamicTable(maxDynamicTableSize))
@@ -110,36 +108,26 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http2.HPack
             _dynamicTable = dynamicTable;
         }
 
-        public void Decode(ReadOnlySequence<byte> data, bool endHeaders, IHttpHeadersHandler handler)
+        public void Decode(Span<byte> data, bool endHeaders, IHttpHeadersHandler handler)
         {
-            foreach (var segment in data)
+            for (var i = 0; i < data.Length; i++)
             {
-                var span = segment.Span;
-                for (var i = 0; i < span.Length; i++)
-                {
-                    OnByte(span[i], handler);
-                }
+                OnByte(data[i], handler);
             }
 
-            if (endHeaders)
+            if (endHeaders && _state != State.Ready)
             {
-                if (_state != State.Ready)
-                {
-                    throw new HPackDecodingException(CoreStrings.HPackErrorIncompleteHeaderBlock);
-                }
-
-                _headersObserved = false;
+                throw new HPackDecodingException(CoreStrings.HPackErrorIncompleteHeaderBlock);
             }
         }
 
-        private void OnByte(byte b, IHttpHeadersHandler handler)
+        public void OnByte(byte b, IHttpHeadersHandler handler)
         {
             switch (_state)
             {
                 case State.Ready:
                     if ((b & IndexedHeaderFieldMask) == IndexedHeaderFieldRepresentation)
                     {
-                        _headersObserved = true;
                         var val = b & ~IndexedHeaderFieldMask;
 
                         if (_integerDecoder.BeginDecode((byte)val, IndexedHeaderFieldPrefix))
@@ -153,7 +141,6 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http2.HPack
                     }
                     else if ((b & LiteralHeaderFieldWithIncrementalIndexingMask) == LiteralHeaderFieldWithIncrementalIndexingRepresentation)
                     {
-                        _headersObserved = true;
                         _index = true;
                         var val = b & ~LiteralHeaderFieldWithIncrementalIndexingMask;
 
@@ -172,7 +159,6 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http2.HPack
                     }
                     else if ((b & LiteralHeaderFieldWithoutIndexingMask) == LiteralHeaderFieldWithoutIndexingRepresentation)
                     {
-                        _headersObserved = true;
                         _index = false;
                         var val = b & ~LiteralHeaderFieldWithoutIndexingMask;
 
@@ -191,7 +177,6 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http2.HPack
                     }
                     else if ((b & LiteralHeaderFieldNeverIndexedMask) == LiteralHeaderFieldNeverIndexedRepresentation)
                     {
-                        _headersObserved = true;
                         _index = false;
                         var val = b & ~LiteralHeaderFieldNeverIndexedMask;
 
@@ -210,18 +195,10 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http2.HPack
                     }
                     else if ((b & DynamicTableSizeUpdateMask) == DynamicTableSizeUpdateRepresentation)
                     {
-                        // https://tools.ietf.org/html/rfc7541#section-4.2
-                        // This dynamic table size
-                        // update MUST occur at the beginning of the first header block
-                        // following the change to the dynamic table size.
-                        if (_headersObserved)
-                        {
-                            throw new HPackDecodingException(CoreStrings.HPackErrorDynamicTableSizeUpdateNotAtBeginningOfHeaderBlock);
-                        }
-
                         if (_integerDecoder.BeginDecode((byte)(b & ~DynamicTableSizeUpdateMask), DynamicTableSizeUpdatePrefix))
                         {
-                            SetDynamicHeaderTableSize(_integerDecoder.Value);
+                            // TODO: validate that it's less than what's defined via SETTINGS
+                            _dynamicTable.Resize(_integerDecoder.Value);
                         }
                         else
                         {
@@ -318,7 +295,13 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http2.HPack
                 case State.DynamicTableSizeUpdate:
                     if (_integerDecoder.Decode(b))
                     {
-                        SetDynamicHeaderTableSize(_integerDecoder.Value);
+                        if (_integerDecoder.Value > _maxDynamicTableSize)
+                        {
+                            throw new HPackDecodingException(
+                                CoreStrings.FormatHPackErrorDynamicTableSizeUpdateTooLarge(_integerDecoder.Value, _maxDynamicTableSize));
+                        }
+
+                        _dynamicTable.Resize(_integerDecoder.Value);
                         _state = State.Ready;
                     }
 
@@ -377,7 +360,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http2.HPack
             {
                 if (_huffman)
                 {
-                    return Huffman.Decode(new ReadOnlySpan<byte>(_stringOctets, 0, _stringLength), dst);
+                    return Huffman.Decode(_stringOctets, 0, _stringLength, dst);
                 }
                 else
                 {
@@ -418,17 +401,6 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http2.HPack
             {
                 throw new HPackDecodingException(CoreStrings.FormatHPackErrorIndexOutOfRange(index), ex);
             }
-        }
-
-        private void SetDynamicHeaderTableSize(int size)
-        {
-            if (size > _maxDynamicTableSize)
-            {
-                throw new HPackDecodingException(
-                    CoreStrings.FormatHPackErrorDynamicTableSizeUpdateTooLarge(size, _maxDynamicTableSize));
-            }
-
-            _dynamicTable.Resize(size);
         }
     }
 }
