@@ -29,7 +29,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal
         private static readonly ReadOnlyMemory<byte> Http2Id = new[] { (byte)'h', (byte)'2' };
 
         private readonly HttpConnectionContext _context;
-        private readonly TaskCompletionSource<object> _socketClosedTcs = new TaskCompletionSource<object>(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly ISystemClock _systemClock;
 
         private IList<IAdaptedConnection> _adaptedConnections;
         private IDuplexPipe _adaptedTransport;
@@ -53,11 +53,10 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal
         private int _writeTimingWrites;
         private long _writeTimingTimeoutTimestamp;
 
-        private Task _lifetimeTask;
-
         public HttpConnection(HttpConnectionContext context)
         {
             _context = context;
+            _systemClock = _context.ServiceContext.SystemClock;
         }
 
         // For testing
@@ -98,29 +97,16 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal
 
         private IKestrelTrace Log => _context.ServiceContext.Log;
 
-        public Task StartRequestProcessing<TContext>(IHttpApplication<TContext> application)
-        {
-            return _lifetimeTask = ProcessRequestsAsync(application);
-        }
-
-        private async Task ProcessRequestsAsync<TContext>(IHttpApplication<TContext> httpApplication)
+        public async Task ProcessRequestsAsync<TContext>(IHttpApplication<TContext> httpApplication)
         {
             try
             {
-                // TODO: When we start tracking all connection middleware for shutdown, go back
-                // to logging connections tart and stop in ConnectionDispatcher so we get these
-                // logs for all connection middleware.
-                Log.ConnectionStart(ConnectionId);
-                KestrelEventSource.Log.ConnectionStart(this);
-
                 AdaptedPipeline adaptedPipeline = null;
                 var adaptedPipelineTask = Task.CompletedTask;
 
-                // _adaptedTransport must be set prior to adding the connection to the manager in order
-                // to allow the connection to be aported prior to protocol selection.
+                // _adaptedTransport must be set prior to wiring up callbacks
+                // to allow the connection to be aborted prior to protocol selection.
                 _adaptedTransport = _context.Transport;
-                var application = _context.Application;
-
 
                 if (_context.ConnectionAdapters.Count > 0)
                 {
@@ -132,61 +118,79 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal
                     _adaptedTransport = adaptedPipeline;
                 }
 
-                // Do this before the first await so we don't yield control to the transport until we've
-                // added the connection to the connection manager
-                _context.ServiceContext.ConnectionManager.AddConnection(_context.HttpConnectionId, this);
-                _lastTimestamp = _context.ServiceContext.SystemClock.UtcNow.Ticks;
+                // This feature should never be null in Kestrel
+                var connectionHeartbeatFeature = _context.ConnectionFeatures.Get<IConnectionHeartbeatFeature>();
 
-                _context.ConnectionFeatures.Set<IConnectionTimeoutFeature>(this);
+                Debug.Assert(connectionHeartbeatFeature != null, nameof(IConnectionHeartbeatFeature) + " is missing!");
 
-                if (adaptedPipeline != null)
+                connectionHeartbeatFeature?.OnHeartbeat(state => ((HttpConnection)state).Tick(), this);
+
+                var connectionLifetimeNotificationFeature = _context.ConnectionFeatures.Get<IConnectionLifetimeNotificationFeature>();
+
+                Debug.Assert(connectionLifetimeNotificationFeature != null, nameof(IConnectionLifetimeNotificationFeature) + " is missing!");
+
+                using (connectionLifetimeNotificationFeature?.ConnectionClosedRequested.Register(state => ((HttpConnection)state).StopProcessingNextRequest(), this))
                 {
-                    // Stream can be null here and run async will close the connection in that case
-                    var stream = await ApplyConnectionAdaptersAsync();
-                    adaptedPipelineTask = adaptedPipeline.RunAsync(stream);
-                }
+                    _lastTimestamp = _context.ServiceContext.SystemClock.UtcNow.Ticks;
 
-                IRequestProcessor requestProcessor = null;
+                    _context.ConnectionFeatures.Set<IConnectionTimeoutFeature>(this);
 
-                lock (_protocolSelectionLock)
-                {
-                    // Ensure that the connection hasn't already been stopped.
-                    if (_protocolSelectionState == ProtocolSelectionState.Initializing)
+                    if (adaptedPipeline != null)
                     {
-                        switch (SelectProtocol())
-                        {
-                            case HttpProtocols.Http1:
-                                // _http1Connection must be initialized before adding the connection to the connection manager
-                                requestProcessor = _http1Connection = CreateHttp1Connection(_adaptedTransport, application);
-                                _protocolSelectionState = ProtocolSelectionState.Selected;
-                                break;
-                            case HttpProtocols.Http2:
-                                // _http2Connection must be initialized before yielding control to the transport thread,
-                                // to prevent a race condition where _http2Connection.Abort() is called just as
-                                // _http2Connection is about to be initialized.
-                                requestProcessor = CreateHttp2Connection(_adaptedTransport, application);
-                                _protocolSelectionState = ProtocolSelectionState.Selected;
-                                break;
-                            case HttpProtocols.None:
-                                // An error was already logged in SelectProtocol(), but we should close the connection.
-                                Abort(ex: null);
-                                break;
-                            default:
-                                // SelectProtocol() only returns Http1, Http2 or None.
-                                throw new NotSupportedException($"{nameof(SelectProtocol)} returned something other than Http1, Http2 or None.");
-                        }
-
-                        _requestProcessor = requestProcessor;
+                        // Stream can be null here and run async will close the connection in that case
+                        var stream = await ApplyConnectionAdaptersAsync();
+                        adaptedPipelineTask = adaptedPipeline.RunAsync(stream);
                     }
-                }
 
-                if (requestProcessor != null)
-                {
-                    await requestProcessor.ProcessRequestsAsync(httpApplication);
-                }
+                    IRequestProcessor requestProcessor = null;
 
-                await adaptedPipelineTask;
-                await _socketClosedTcs.Task;
+                    lock (_protocolSelectionLock)
+                    {
+                        // Ensure that the connection hasn't already been stopped.
+                        if (_protocolSelectionState == ProtocolSelectionState.Initializing)
+                        {
+                            switch (SelectProtocol())
+                            {
+                                case HttpProtocols.Http1:
+                                    // _http1Connection must be initialized before adding the connection to the connection manager
+                                    requestProcessor = _http1Connection = CreateHttp1Connection(_adaptedTransport);
+                                    _protocolSelectionState = ProtocolSelectionState.Selected;
+                                    break;
+                                case HttpProtocols.Http2:
+                                    // _http2Connection must be initialized before yielding control to the transport thread,
+                                    // to prevent a race condition where _http2Connection.Abort() is called just as
+                                    // _http2Connection is about to be initialized.
+                                    requestProcessor = CreateHttp2Connection(_adaptedTransport);
+                                    _protocolSelectionState = ProtocolSelectionState.Selected;
+                                    break;
+                                case HttpProtocols.None:
+                                    // An error was already logged in SelectProtocol(), but we should close the connection.
+                                    Abort(ex: null);
+                                    break;
+                                default:
+                                    // SelectProtocol() only returns Http1, Http2 or None.
+                                    throw new NotSupportedException($"{nameof(SelectProtocol)} returned something other than Http1, Http2 or None.");
+                            }
+
+                            _requestProcessor = requestProcessor;
+                        }
+                    }
+
+                    _context.Transport.Input.OnWriterCompleted(
+                        (_, state) => ((HttpConnection)state).OnInputOrOutputCompleted(),
+                        this);
+
+                    _context.Transport.Output.OnReaderCompleted(
+                        (_, state) => ((HttpConnection)state).OnInputOrOutputCompleted(),
+                        this);
+
+                    if (requestProcessor != null)
+                    {
+                        await requestProcessor.ProcessRequestsAsync(httpApplication);
+                    }
+
+                    await adaptedPipelineTask;
+                }
             }
             catch (Exception ex)
             {
@@ -194,27 +198,23 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal
             }
             finally
             {
-                _context.ServiceContext.ConnectionManager.RemoveConnection(_context.HttpConnectionId);
                 DisposeAdaptedConnections();
 
                 if (_http1Connection?.IsUpgraded == true)
                 {
                     _context.ServiceContext.ConnectionManager.UpgradedConnectionCount.ReleaseOne();
                 }
-
-                Log.ConnectionStop(ConnectionId);
-                KestrelEventSource.Log.ConnectionStop(this);
             }
         }
 
         // For testing only
-        internal void Initialize(IDuplexPipe transport, IDuplexPipe application)
+        internal void Initialize(IDuplexPipe transport)
         {
-            _requestProcessor = _http1Connection = CreateHttp1Connection(transport, application);
+            _requestProcessor = _http1Connection = CreateHttp1Connection(transport);
             _protocolSelectionState = ProtocolSelectionState.Selected;
         }
 
-        private Http1Connection CreateHttp1Connection(IDuplexPipe transport, IDuplexPipe application)
+        private Http1Connection CreateHttp1Connection(IDuplexPipe transport)
         {
             return new Http1Connection(new Http1ConnectionContext
             {
@@ -226,32 +226,26 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal
                 ServiceContext = _context.ServiceContext,
                 ConnectionContext = _context.ConnectionContext,
                 TimeoutControl = this,
-                Transport = transport,
-                Application = application
+                Transport = transport
             });
         }
 
-        private Http2Connection CreateHttp2Connection(IDuplexPipe transport, IDuplexPipe application)
+        private Http2Connection CreateHttp2Connection(IDuplexPipe transport)
         {
             return new Http2Connection(new Http2ConnectionContext
             {
                 ConnectionId = _context.ConnectionId,
+                ConnectionContext = _context.ConnectionContext,
                 ServiceContext = _context.ServiceContext,
                 ConnectionFeatures = _context.ConnectionFeatures,
                 MemoryPool = MemoryPool,
                 LocalEndPoint = LocalEndPoint,
                 RemoteEndPoint = RemoteEndPoint,
-                Application = application,
                 Transport = transport
             });
         }
 
-        public void OnConnectionClosed()
-        {
-            _socketClosedTcs.TrySetResult(null);
-        }
-
-        public Task StopProcessingNextRequestAsync()
+        private void StopProcessingNextRequest()
         {
             lock (_protocolSelectionLock)
             {
@@ -268,11 +262,9 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal
                         break;
                 }
             }
-
-            return _lifetimeTask;
         }
 
-        public void OnInputOrOutputCompleted()
+        private void OnInputOrOutputCompleted()
         {
             lock (_protocolSelectionLock)
             {
@@ -292,7 +284,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal
             }
         }
 
-        public void Abort(ConnectionAbortedException ex)
+        private void Abort(ConnectionAbortedException ex)
         {
             lock (_protocolSelectionLock)
             {
@@ -310,13 +302,6 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal
 
                 _protocolSelectionState = ProtocolSelectionState.Aborted;
             }
-        }
-
-        public Task AbortAsync(ConnectionAbortedException ex)
-        {
-            Abort(ex);
-
-            return _socketClosedTcs.Task;
         }
 
         private async Task<Stream> ApplyConnectionAdaptersAsync()
@@ -372,11 +357,6 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal
                 error = CoreStrings.EndPointRequiresAtLeastOneProtocol;
             }
 
-            if (!hasTls && http1Enabled && http2Enabled)
-            {
-                error = CoreStrings.EndPointRequiresTlsForHttp1AndHttp2;
-            }
-
             if (!http1Enabled && http2Enabled && hasTls && !Http2Id.Span.SequenceEqual(applicationProtocol.Span))
             {
                 error = CoreStrings.EndPointHttp2NotNegotiated;
@@ -388,7 +368,18 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal
                 return HttpProtocols.None;
             }
 
+            if (!hasTls && http1Enabled)
+            {
+                // Even if Http2 was enabled, default to Http1 because it's ambiguous without ALPN.
+                return HttpProtocols.Http1;
+            }
+
             return http2Enabled && (!hasTls || Http2Id.Span.SequenceEqual(applicationProtocol.Span)) ? HttpProtocols.Http2 : HttpProtocols.Http1;
+        }
+
+        private void Tick()
+        {
+            Tick(_systemClock.UtcNow);
         }
 
         public void Tick(DateTimeOffset now)
@@ -474,7 +465,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal
 
                         if (rate < minRequestBodyDataRate.BytesPerSecond && !Debugger.IsAttached)
                         {
-                            Log.RequestBodyMininumDataRateNotSatisfied(_context.ConnectionId, _http1Connection.TraceIdentifier, minRequestBodyDataRate.BytesPerSecond);
+                            Log.RequestBodyMinimumDataRateNotSatisfied(_context.ConnectionId, _http1Connection.TraceIdentifier, minRequestBodyDataRate.BytesPerSecond);
                             RequestTimedOut = true;
                             _http1Connection.SendTimeoutResponse();
                         }
@@ -501,7 +492,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal
                 if (_writeTimingWrites > 0 && timestamp > _writeTimingTimeoutTimestamp && !Debugger.IsAttached)
                 {
                     RequestTimedOut = true;
-                    Log.ResponseMininumDataRateNotSatisfied(_http1Connection.ConnectionIdFeature, _http1Connection.TraceIdentifier);
+                    Log.ResponseMinimumDataRateNotSatisfied(_http1Connection.ConnectionIdFeature, _http1Connection.TraceIdentifier);
                     Abort(new ConnectionAbortedException(CoreStrings.ConnectionTimedBecauseResponseMininumDataRateNotSatisfied));
                 }
             }
