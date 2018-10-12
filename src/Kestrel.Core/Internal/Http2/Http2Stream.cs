@@ -24,8 +24,6 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http2
         private readonly StreamInputFlowControl _inputFlowControl;
         private readonly StreamOutputFlowControl _outputFlowControl;
 
-        internal DateTimeOffset DrainExpiration { get; set; }
-
         private StreamCompletionFlags _completionState;
         private readonly object _completionLock = new object();
 
@@ -55,8 +53,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http2
         public bool RequestBodyStarted { get; private set; }
         public bool EndStreamReceived => (_completionState & StreamCompletionFlags.EndStreamReceived) == StreamCompletionFlags.EndStreamReceived;
         private bool IsAborted => (_completionState & StreamCompletionFlags.Aborted) == StreamCompletionFlags.Aborted;
-        internal bool RstStreamReceived => (_completionState & StreamCompletionFlags.RstStreamReceived) == StreamCompletionFlags.RstStreamReceived;
-        internal bool IsDraining => (_completionState & StreamCompletionFlags.Draining) == StreamCompletionFlags.Draining;
+        internal bool DoNotDrainRequest => (_completionState & StreamCompletionFlags.DoNotDrainRequest) == StreamCompletionFlags.DoNotDrainRequest;
 
         public override bool IsUpgradableRequest => false;
 
@@ -67,25 +64,10 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http2
 
         protected override void OnRequestProcessingEnded()
         {
+            var states = ApplyCompletionFlag(StreamCompletionFlags.RequestProcessingEnded);
+
             try
             {
-                // https://tools.ietf.org/html/rfc7540#section-8.1
-                // If the app finished without reading the request body tell the client not to finish sending it.
-                if (!EndStreamReceived && !RstStreamReceived)
-                {
-                    Log.RequestBodyNotEntirelyRead(ConnectionIdFeature, TraceIdentifier);
-
-                    ApplyCompletionFlag(StreamCompletionFlags.Draining);
-
-                    var states = ApplyCompletionFlag(StreamCompletionFlags.Aborted);
-                    if (states.OldState != states.NewState)
-                    {
-                        // Don't block on IO. This never faults.
-                        _ = _http2Output.WriteRstStreamAsync(Http2ErrorCode.NO_ERROR);
-                        RequestBodyPipe.Writer.Complete();
-                    }
-                }
-
                 _http2Output.Dispose();
 
                 RequestBodyPipe.Reader.Complete();
@@ -98,7 +80,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http2
             }
             finally
             {
-                _context.StreamLifetimeHandler.OnStreamCompleted(StreamId);
+                TryFireOnStreamCompleted(states);
             }
         }
 
@@ -327,37 +309,34 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http2
 
                 _inputFlowControl.Advance((int)dataPayload.Length);
 
-                lock (_completionLock)
+                if (IsAborted)
                 {
-                    if (IsAborted)
-                    {
-                        // Ignore data frames for aborted streams, but only after counting them for purposes of connection level flow control.
-                        return Task.CompletedTask;
-                    }
-
-                    // This check happens after flow control so that when we throw and abort, the byte count is returned to the connection
-                    // level accounting.
-                    if (InputRemaining.HasValue)
-                    {
-                        // https://tools.ietf.org/html/rfc7540#section-8.1.2.6
-                        if (dataPayload.Length > InputRemaining.Value)
-                        {
-                            throw new Http2StreamErrorException(StreamId, CoreStrings.Http2StreamErrorMoreDataThanLength, Http2ErrorCode.PROTOCOL_ERROR);
-                        }
-
-                        InputRemaining -= dataPayload.Length;
-                    }
-
-                    foreach (var segment in dataPayload)
-                    {
-                        RequestBodyPipe.Writer.Write(segment.Span);
-                    }
-                    var flushTask = RequestBodyPipe.Writer.FlushAsync();
-
-                    // It shouldn't be possible for the RequestBodyPipe to fill up an return an incomplete task if
-                    // _inputFlowControl.Advance() didn't throw.
-                    Debug.Assert(flushTask.IsCompleted);
+                    // Ignore data frames for aborted streams, but only after counting them for purposes of connection level flow control.
+                    return Task.CompletedTask;
                 }
+
+                // This check happens after flow control so that when we throw and abort, the byte count is returned to the connection
+                // level accounting.
+                if (InputRemaining.HasValue)
+                {
+                    // https://tools.ietf.org/html/rfc7540#section-8.1.2.6
+                    if (dataPayload.Length > InputRemaining.Value)
+                    {
+                        throw new Http2StreamErrorException(StreamId, CoreStrings.Http2StreamErrorMoreDataThanLength, Http2ErrorCode.PROTOCOL_ERROR);
+                    }
+
+                    InputRemaining -= dataPayload.Length;
+                }
+
+                foreach (var segment in dataPayload)
+                {
+                    RequestBodyPipe.Writer.Write(segment.Span);
+                }
+                var flushTask = RequestBodyPipe.Writer.FlushAsync();
+
+                // It shouldn't be possible for the RequestBodyPipe to fill up an return an incomplete task if
+                // _inputFlowControl.Advance() didn't throw.
+                Debug.Assert(flushTask.IsCompleted);
             }
 
             if (endStream)
@@ -370,8 +349,6 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http2
 
         public void OnEndStreamReceived()
         {
-            ApplyCompletionFlag(StreamCompletionFlags.EndStreamReceived);
-
             if (InputRemaining.HasValue)
             {
                 // https://tools.ietf.org/html/rfc7540#section-8.1.2.6
@@ -381,9 +358,18 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http2
                 }
             }
 
-            RequestBodyPipe.Writer.Complete();
+            var states = ApplyCompletionFlag(StreamCompletionFlags.EndStreamReceived);
 
-            _inputFlowControl.StopWindowUpdates();
+            try
+            {
+                RequestBodyPipe.Writer.Complete();
+
+                _inputFlowControl.StopWindowUpdates();
+            }
+            finally
+            {
+                TryFireOnStreamCompleted(states);
+            }
         }
 
         public void OnDataRead(int bytesRead)
@@ -396,22 +382,28 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http2
             return _context.FrameWriter.TryUpdateStreamWindow(_outputFlowControl, bytes);
         }
 
-        public void AbortRstStreamReceived()
+        public void DisallowAdditionalRequestFrames()
         {
-            ApplyCompletionFlag(StreamCompletionFlags.RstStreamReceived);
-            Abort(new IOException(CoreStrings.Http2StreamResetByClient));
+            ApplyCompletionFlag(StreamCompletionFlags.DoNotDrainRequest);
         }
 
         public void Abort(IOException abortReason)
         {
             var states = ApplyCompletionFlag(StreamCompletionFlags.Aborted);
 
-            if (states.OldState == states.NewState)
+            try
             {
-                return;
-            }
+                if (states.OldState == states.NewState)
+                {
+                    return;
+                }
 
-            AbortCore(abortReason);
+                AbortCore(abortReason);
+            }
+            finally
+            {
+                TryFireOnStreamCompleted(states);
+            }
         }
 
         protected override void OnErrorAfterResponseStarted()
@@ -437,12 +429,19 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http2
                 return;
             }
 
-            Log.Http2StreamResetAbort(TraceIdentifier, error, abortReason);
+            try
+            {
+                Log.Http2StreamResetAbort(TraceIdentifier, error, abortReason);
 
-            // Don't block on IO. This never faults.
-            _ = _http2Output.WriteRstStreamAsync(error);
+                // Don't block on IO. This never faults.
+                _ = _http2Output.WriteRstStreamAsync(error);
 
-            AbortCore(abortReason);
+                AbortCore(abortReason);
+            }
+            finally
+            {
+                TryFireOnStreamCompleted(states);
+            }
         }
 
         private void AbortCore(Exception abortReason)
@@ -485,14 +484,37 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http2
             }
         }
 
+        private void TryFireOnStreamCompleted((StreamCompletionFlags OldState, StreamCompletionFlags NewState) states)
+        {
+            if (!ShouldStopTrackingStream(states.OldState) && ShouldStopTrackingStream(states.NewState))
+            {
+                _context.StreamLifetimeHandler.OnStreamCompleted(StreamId);
+            }
+        }
+
+        private static bool ShouldStopTrackingStream(StreamCompletionFlags completionState)
+        {
+            // This could be a single condition, but I think it reads better as two if's.
+            if ((completionState & StreamCompletionFlags.RequestProcessingEnded) == StreamCompletionFlags.RequestProcessingEnded)
+            {
+                if ((completionState & StreamCompletionFlags.EndStreamReceived) == StreamCompletionFlags.EndStreamReceived ||
+                    (completionState & StreamCompletionFlags.Aborted) == StreamCompletionFlags.Aborted)
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
         [Flags]
         private enum StreamCompletionFlags
         {
             None = 0,
-            RstStreamReceived = 1,
+            RequestProcessingEnded = 1,
             EndStreamReceived = 2,
             Aborted = 4,
-            Draining = 8,
+            DoNotDrainRequest = 8,
         }
     }
 }

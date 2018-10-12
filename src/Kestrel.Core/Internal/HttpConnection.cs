@@ -356,9 +356,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal
                 return;
             }
 
-            var now = _systemClock.UtcNow;
-            _timeoutControl.Tick(now);
-            _requestProcessor?.Tick(now);
+            _timeoutControl.Tick(_systemClock.UtcNow);
         }
 
         private void CloseUninitializedConnection(ConnectionAbortedException abortReason)
