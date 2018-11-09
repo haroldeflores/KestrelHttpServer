@@ -11,18 +11,14 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Infrastructure
     internal class SystemClock : ISystemClock
     {
         /// <summary>
-        /// Retrieves the current UTC system time.
+        /// Retrieves the current system time in UTC.
         /// </summary>
-        public DateTimeOffset UtcNow => DateTimeOffset.UtcNow;
-        
-        /// <summary>
-        /// Retrieves ticks for the current UTC system time.
-        /// </summary>
-        public long UtcNowTicks => DateTimeOffset.UtcNow.Ticks;
-
-        /// <summary>
-        /// Retrieves the current UTC system time.
-        /// </summary>
-        public DateTimeOffset UtcNowUnsynchronized => DateTimeOffset.UtcNow;
+        public DateTimeOffset UtcNow
+        {
+            get
+            {
+                return DateTimeOffset.UtcNow;
+            }
+        }
     }
 }

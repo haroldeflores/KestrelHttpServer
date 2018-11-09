@@ -40,9 +40,9 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Infrastructure
 
         internal IDebugger Debugger { get; set; } = DebuggerWrapper.Singleton;
 
-        internal void Initialize(long nowTicks)
+        public void Initialize(DateTimeOffset now)
         {
-            _lastTimestamp = nowTicks;
+            _lastTimestamp = now.Ticks;
         }
 
         public void Tick(DateTimeOffset now)

@@ -25,7 +25,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
             var mockSystemClock = _serviceContext.MockSystemClock;
             var limits = _serviceContext.ServerOptions.Limits;
 
-            _timeoutControl.Initialize(mockSystemClock.UtcNow.Ticks);
+            _timeoutControl.Initialize(mockSystemClock.UtcNow);
 
             CreateConnection();
 
@@ -50,7 +50,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
             var mockSystemClock = _serviceContext.MockSystemClock;
             var limits = _serviceContext.ServerOptions.Limits;
 
-            _timeoutControl.Initialize(mockSystemClock.UtcNow.Ticks);
+            _timeoutControl.Initialize(mockSystemClock.UtcNow);
 
             await InitializeConnectionAsync(_noopApplication);
 
@@ -73,7 +73,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
             var mockSystemClock = _serviceContext.MockSystemClock;
             var limits = _serviceContext.ServerOptions.Limits;
 
-            _timeoutControl.Initialize(mockSystemClock.UtcNow.Ticks);
+            _timeoutControl.Initialize(mockSystemClock.UtcNow);
 
             await InitializeConnectionAsync(_noopApplication);
 
@@ -128,7 +128,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
             var mockSystemClock = _serviceContext.MockSystemClock;
             var limits = _serviceContext.ServerOptions.Limits;;
 
-            _timeoutControl.Initialize(mockSystemClock.UtcNow.Ticks);
+            _timeoutControl.Initialize(mockSystemClock.UtcNow);
 
             await InitializeConnectionAsync(_noopApplication);
 
@@ -165,7 +165,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
             var mockSystemClock = _serviceContext.MockSystemClock;
             var limits = _serviceContext.ServerOptions.Limits;
 
-            _timeoutControl.Initialize(mockSystemClock.UtcNow.Ticks);
+            _timeoutControl.Initialize(mockSystemClock.UtcNow);
 
             await InitializeConnectionAsync(_noopApplication);
 
@@ -272,7 +272,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
             // Disable response buffering so "socket" backpressure is observed immediately.
             limits.MaxResponseBufferSize = 0;
 
-            _timeoutControl.Initialize(mockSystemClock.UtcNow.Ticks);
+            _timeoutControl.Initialize(mockSystemClock.UtcNow);
 
             await InitializeConnectionAsync(_echoApplication);
             
@@ -328,7 +328,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
             // Disable response buffering so "socket" backpressure is observed immediately.
             limits.MaxResponseBufferSize = 0;
 
-            _timeoutControl.Initialize(mockSystemClock.UtcNow.Ticks);
+            _timeoutControl.Initialize(mockSystemClock.UtcNow);
 
             await InitializeConnectionAsync(_echoApplication);
 
@@ -386,7 +386,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
             // This only affects the stream windows. The connection-level window is always initialized at 64KiB.
             _clientSettings.InitialWindowSize = 6;
 
-            _timeoutControl.Initialize(mockSystemClock.UtcNow.Ticks);
+            _timeoutControl.Initialize(mockSystemClock.UtcNow);
 
             await InitializeConnectionAsync(_echoApplication);
 
@@ -440,7 +440,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
             // This only affects the stream windows. The connection-level window is always initialized at 64KiB.
             _clientSettings.InitialWindowSize = (uint)_maxData.Length - 1;
 
-            _timeoutControl.Initialize(mockSystemClock.UtcNow.Ticks);
+            _timeoutControl.Initialize(mockSystemClock.UtcNow);
 
             await InitializeConnectionAsync(_echoApplication);
 
@@ -496,7 +496,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
             // This only affects the stream windows. The connection-level window is always initialized at 64KiB.
             _clientSettings.InitialWindowSize = (uint)_maxData.Length - 1;
 
-            _timeoutControl.Initialize(mockSystemClock.UtcNow.Ticks);
+            _timeoutControl.Initialize(mockSystemClock.UtcNow);
 
             await InitializeConnectionAsync(_echoApplication);
 
@@ -561,12 +561,12 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
             // Use non-default value to ensure the min request and response rates aren't mixed up.
             limits.MinRequestBodyDataRate = new MinDataRate(480, TimeSpan.FromSeconds(2.5));
 
-            _timeoutControl.Initialize(mockSystemClock.UtcNow.Ticks);
+            _timeoutControl.Initialize(mockSystemClock.UtcNow);
 
-            await InitializeConnectionAsync(_echoApplication);
+            await InitializeConnectionAsync(_readRateApplication);
 
             // _helloWorldBytes is 12 bytes, and 12 bytes / 240 bytes/sec = .05 secs which is far below the grace period.
-            await StartStreamAsync(1, _browserRequestHeaders, endStream: false);
+            await StartStreamAsync(1, ReadRateRequestHeaders(_helloWorldBytes.Length), endStream: false);
             await SendDataAsync(1, _helloWorldBytes, endStream: false);
 
             await ExpectAsync(Http2FrameType.HEADERS,
@@ -575,7 +575,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
                 withStreamId: 1);
 
             await ExpectAsync(Http2FrameType.DATA,
-                withLength: _helloWorldBytes.Length,
+                withLength: 1,
                 withFlags: (byte)Http2DataFrameFlags.NONE,
                 withStreamId: 1);
 
@@ -610,12 +610,12 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
             // Use non-default value to ensure the min request and response rates aren't mixed up.
             limits.MinRequestBodyDataRate = new MinDataRate(480, TimeSpan.FromSeconds(2.5));
 
-            _timeoutControl.Initialize(mockSystemClock.UtcNow.Ticks);
+            _timeoutControl.Initialize(mockSystemClock.UtcNow);
 
-            await InitializeConnectionAsync(_echoApplication);
+            await InitializeConnectionAsync(_readRateApplication);
 
             // _maxData is 16 KiB, and 16 KiB / 240 bytes/sec ~= 68 secs which is far above the grace period.
-            await StartStreamAsync(1, _browserRequestHeaders, endStream: false);
+            await StartStreamAsync(1, ReadRateRequestHeaders(_maxData.Length), endStream: false);
             await SendDataAsync(1, _maxData, endStream: false);
 
             await ExpectAsync(Http2FrameType.HEADERS,
@@ -624,7 +624,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
                 withStreamId: 1);
 
             await ExpectAsync(Http2FrameType.DATA,
-                withLength: _maxData.Length,
+                withLength: 1,
                 withFlags: (byte)Http2DataFrameFlags.NONE,
                 withStreamId: 1);
 
@@ -663,12 +663,12 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
             // Use non-default value to ensure the min request and response rates aren't mixed up.
             limits.MinRequestBodyDataRate = new MinDataRate(480, TimeSpan.FromSeconds(2.5));
 
-            _timeoutControl.Initialize(mockSystemClock.UtcNow.Ticks);
+            _timeoutControl.Initialize(mockSystemClock.UtcNow);
 
-            await InitializeConnectionAsync(_echoApplication);
+            await InitializeConnectionAsync(_readRateApplication);
 
             // _maxData is 16 KiB, and 16 KiB / 240 bytes/sec ~= 68 secs which is far above the grace period.
-            await StartStreamAsync(1, _browserRequestHeaders, endStream: false);
+            await StartStreamAsync(1, ReadRateRequestHeaders(_maxData.Length), endStream: false);
             await SendDataAsync(1, _maxData, endStream: false);
 
             await ExpectAsync(Http2FrameType.HEADERS,
@@ -677,11 +677,11 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
                 withStreamId: 1);
 
             await ExpectAsync(Http2FrameType.DATA,
-                withLength: _maxData.Length,
+                withLength: 1,
                 withFlags: (byte)Http2DataFrameFlags.NONE,
                 withStreamId: 1);
 
-            await StartStreamAsync(3, _browserRequestHeaders, endStream: false);
+            await StartStreamAsync(3, ReadRateRequestHeaders(_maxData.Length), endStream: false);
             await SendDataAsync(3, _maxData, endStream: false);
 
             await ExpectAsync(Http2FrameType.HEADERS,
@@ -689,7 +689,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
                 withFlags: (byte)Http2HeadersFrameFlags.END_HEADERS,
                 withStreamId: 3);
             await ExpectAsync(Http2FrameType.DATA,
-                withLength: _maxData.Length,
+                withLength: 1,
                 withFlags: (byte)Http2DataFrameFlags.NONE,
                 withStreamId: 3);
 
@@ -732,12 +732,12 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
             // Use non-default value to ensure the min request and response rates aren't mixed up.
             limits.MinRequestBodyDataRate = new MinDataRate(480, TimeSpan.FromSeconds(2.5));
 
-            _timeoutControl.Initialize(mockSystemClock.UtcNow.Ticks);
+            _timeoutControl.Initialize(mockSystemClock.UtcNow);
 
-            await InitializeConnectionAsync(_echoApplication);
+            await InitializeConnectionAsync(_readRateApplication);
 
             // _maxData is 16 KiB, and 16 KiB / 240 bytes/sec ~= 68 secs which is far above the grace period.
-            await StartStreamAsync(1, _browserRequestHeaders, endStream: false);
+            await StartStreamAsync(1, ReadRateRequestHeaders(_maxData.Length), endStream: false);
             await SendDataAsync(1, _maxData, endStream: true);
 
             await ExpectAsync(Http2FrameType.HEADERS,
@@ -746,7 +746,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
                 withStreamId: 1);
 
             await ExpectAsync(Http2FrameType.DATA,
-                withLength: _maxData.Length,
+                withLength: 1,
                 withFlags: (byte)Http2DataFrameFlags.NONE,
                 withStreamId: 1);
 
@@ -755,7 +755,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
                 withFlags: (byte)Http2DataFrameFlags.END_STREAM,
                 withStreamId: 1);
 
-            await StartStreamAsync(3, _browserRequestHeaders, endStream: false);
+            await StartStreamAsync(3, ReadRateRequestHeaders(_maxData.Length), endStream: false);
             await SendDataAsync(3, _maxData, endStream: false);
 
             await ExpectAsync(Http2FrameType.HEADERS,
@@ -763,7 +763,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
                 withFlags: (byte)Http2HeadersFrameFlags.END_HEADERS,
                 withStreamId: 3);
             await ExpectAsync(Http2FrameType.DATA,
-                withLength: _maxData.Length,
+                withLength: 1,
                 withFlags: (byte)Http2DataFrameFlags.NONE,
                 withStreamId: 3);
 
@@ -807,7 +807,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
             // Use non-default value to ensure the min request and response rates aren't mixed up.
             limits.MinRequestBodyDataRate = new MinDataRate(480, TimeSpan.FromSeconds(2.5));
 
-            _timeoutControl.Initialize(mockSystemClock.UtcNow.Ticks);
+            _timeoutControl.Initialize(mockSystemClock.UtcNow);
 
             await InitializeConnectionAsync(async context =>
             {
@@ -819,7 +819,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
                 }
                 else
                 {
-                    await _echoApplication(context);
+                    await _readRateApplication(context);
                 }
             });
 
@@ -830,7 +830,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
             }
             await SendDataAsync(1, _maxData, endStream: true);
 
-            await StartStreamAsync(3, _browserRequestHeaders, endStream: false);
+            await StartStreamAsync(3, ReadRateRequestHeaders(_helloWorldBytes.Length), endStream: false);
             await SendDataAsync(3, _helloWorldBytes, endStream: false);
 
             await ExpectAsync(Http2FrameType.HEADERS,
@@ -838,7 +838,7 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
                 withFlags: (byte)Http2HeadersFrameFlags.END_HEADERS,
                 withStreamId: 3);
             await ExpectAsync(Http2FrameType.DATA,
-                withLength: _helloWorldBytes.Length,
+                withLength: 1,
                 withFlags: (byte)Http2DataFrameFlags.NONE,
                 withStreamId: 3);
 
@@ -859,10 +859,13 @@ namespace Microsoft.AspNetCore.Server.Kestrel.Core.Tests
                 withFlags: (byte)Http2DataFrameFlags.END_STREAM,
                 withStreamId: 1);
 
-            await ExpectAsync(Http2FrameType.WINDOW_UPDATE,
+            var updateFrame = await ExpectAsync(Http2FrameType.WINDOW_UPDATE,
                 withLength: 4,
                 withFlags: (byte)Http2DataFrameFlags.NONE,
                 withStreamId: 0);
+
+            var expectedUpdateSize = ((framesConnectionInWindow / 2) + 1) * _maxData.Length + _helloWorldBytes.Length;
+            Assert.Equal(expectedUpdateSize, updateFrame.WindowUpdateSizeIncrement);
 
             AdvanceClock(limits.MinRequestBodyDataRate.GracePeriod);
 
